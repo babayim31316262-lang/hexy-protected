@@ -177,9 +177,10 @@ local antiFlingConnection = nil
 
 -- // Tema Değişkenleri
 -- // Görseller: PNG'leri Roblox'a yükleyip ID'leri buraya yaz. Boş kalırsa yazı gösterilir.
-local BANNER_ID = "" -- hexy_banner.png  (örnek: "rbxassetid://123456")
-local LOGO_ID = "rbxthumb://type=Asset&id=106455744801343&w=420&h=420"   -- ana görsel (sağ panel)
-local TOGGLE_ID = "rbxthumb://type=Asset&id=84253690012752&w=420&h=420" -- açma/kapama düğmesi
+local BANNER_ID = "rbxassetid://76396890463650" -- HEXY başlık
+local LOGO_ID = "rbxassetid://71738305884367"   -- ana görsel (sağ panel)
+local TOGGLE_ID = "rbxassetid://71738305884367" -- açma/kapama düğmesi
+local BACKGROUND_ID = LOGO_ID -- menü arka planı; farklı görsel için ID bağlantısını değiştir
 
 local theme = {
 	bg = Color3.fromRGB(14, 4, 10),
@@ -713,6 +714,16 @@ tabButtons = {MainTabBtn, MiscTabBtn}
 
 -- Pembe başlık, logo paneli ve durum kutusu
 do
+	if BACKGROUND_ID ~= "" then
+		local bg = Instance.new("ImageLabel", MainFrame)
+		bg.BackgroundTransparency = 1
+		bg.Size = UDim2.new(1, 0, 1, 0)
+		bg.Image = BACKGROUND_ID
+		bg.ScaleType = Enum.ScaleType.Crop
+		bg.ImageTransparency = 0.7
+		bg.ZIndex = 0
+		Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 12)
+	end
 	Title.Position = UDim2.new(0, 0, 0, 0)
 	Title.Size = UDim2.new(1, 0, 1, 0)
 	Title.Text = "HEXY"
