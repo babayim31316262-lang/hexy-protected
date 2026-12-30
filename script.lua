@@ -178,8 +178,8 @@ local antiFlingConnection = nil
 -- // Tema Değişkenleri
 -- // Görseller: PNG'leri Roblox'a yükleyip ID'leri buraya yaz. Boş kalırsa yazı gösterilir.
 local BANNER_ID = "" -- hexy_banner.png  (örnek: "rbxassetid://123456")
-local LOGO_ID = "rbxassetid://106455744801343"   -- ana görsel (sağ panel)
-local TOGGLE_ID = "rbxassetid://84253690012752" -- açma/kapama düğmesi
+local LOGO_ID = "rbxthumb://type=Asset&id=106455744801343&w=420&h=420"   -- ana görsel (sağ panel)
+local TOGGLE_ID = "rbxthumb://type=Asset&id=84253690012752&w=420&h=420" -- açma/kapama düğmesi
 
 local theme = {
 	bg = Color3.fromRGB(14, 4, 10),
@@ -1039,6 +1039,50 @@ createToggle(MainContent, "AutoReset", L("autoReset"), function(state)
 	autoResetEnabled = state
 end)
 
+createToggle(MainContent, "AntiAFK", L("antiAfk"), function(state)
+	-- Local Anti-AFK only; does not download or execute remote code.
+	if antiAfkConnection then
+		antiAfkConnection:Disconnect()
+		antiAfkConnection = nil
+	end
+	if state then
+		antiAfkConnection = LocalPlayer.Idled:Connect(function()
+			pcall(function()
+				local VirtualUser = game:GetService("VirtualUser")
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton2(Vector2.new(0, 0))
+			end)
+		end)
+	end
+	saveSettings()
+end)
+
+createToggle(MainContent, "Noclip", L("noclip"), function(state)
+	noclipEnabled = state
+	if state then
+		startStabilization()
+		noclipConnection = RunService.Stepped:Connect(function()
+			if getgenv()[sessionKey] ~= mySession then return end
+			local char = LocalPlayer.Character
+			if char then
+				for _, part in pairs(char:GetDescendants()) do
+					if part:IsA("BasePart") then
+						part.CanCollide = false
+					end
+				end
+			end
+		end)
+	else
+		if noclipConnection then
+			noclipConnection:Disconnect()
+			noclipConnection = nil
+		end
+		if not autoFarmEnabled then
+			stopStabilization()
+		end
+	end
+end)
+
 local speedInputFrame, speedBox = createInput(MainContent, L("speed"), tostring(farmSpeed), function(val)
 	local num = tonumber(val)
 	if num then
@@ -1081,50 +1125,6 @@ if type(readfile) == "function" and type(writefile) == "function" then
 else
 	AutoSaveInfo.Text = "Kalıcı kayıt için executor readfile/writefile desteği gerekir."
 end
-
-createToggle(MiscContent, "AntiAFK", L("antiAfk"), function(state)
-	-- Local Anti-AFK only; does not download or execute remote code.
-	if antiAfkConnection then
-		antiAfkConnection:Disconnect()
-		antiAfkConnection = nil
-	end
-	if state then
-		antiAfkConnection = LocalPlayer.Idled:Connect(function()
-			pcall(function()
-				local VirtualUser = game:GetService("VirtualUser")
-				VirtualUser:CaptureController()
-				VirtualUser:ClickButton2(Vector2.new(0, 0))
-			end)
-		end)
-	end
-	saveSettings()
-end)
-
-createToggle(MiscContent, "Noclip", L("noclip"), function(state)
-	noclipEnabled = state
-	if state then
-		startStabilization()
-		noclipConnection = RunService.Stepped:Connect(function()
-			if getgenv()[sessionKey] ~= mySession then return end
-			local char = LocalPlayer.Character
-			if char then
-				for _, part in pairs(char:GetDescendants()) do
-					if part:IsA("BasePart") then
-						part.CanCollide = false
-					end
-				end
-			end
-		end)
-	else
-		if noclipConnection then
-			noclipConnection:Disconnect()
-			noclipConnection = nil
-		end
-		if not autoFarmEnabled then
-			stopStabilization()
-		end
-	end
-end)
 
 createInput(MiscContent, L("webhookPlaceholder"), webhookURL, function(val)
 	webhookURL = val
