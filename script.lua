@@ -402,6 +402,22 @@ local function unStabilizeCharacter()
 	hum.PlatformStand = false
 end
 
+-- Keep the avatar flat during farm without anchoring the root.
+local function prepareFarmCharacter()
+	local hum = getHumanoid()
+	if not hum then return end
+	hum.AutoRotate = false
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	hum.PlatformStand = true
+	hum.Sit = false
+	local root = getHRP()
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
 
 -- ============================================================
 -- AUTO ANTI-FLING (automatic; no GUI toggle)
@@ -1076,7 +1092,7 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 			return
 		end
 		farming = roundActive and not isDead and not bag_full
-		if farming then unStabilizeCharacter() end
+		if farming then prepareFarmCharacter() end
 	else
 		farming = false
 	end
@@ -1779,7 +1795,7 @@ local function beginRound()
 		end
 		if autoFarmEnabled then
 			farming = true
-			unStabilizeCharacter()
+			prepareFarmCharacter()
 		else
 			farming = false
 		end
@@ -1828,7 +1844,7 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 				root.Anchored = false
 				restoreCharacterCollisions()
 				farming = true
-				unStabilizeCharacter()
+				prepareFarmCharacter()
 			else
 				farming = false
 				root.Anchored = false
@@ -1870,7 +1886,6 @@ CoinCollected.OnClientEvent:Connect(function(_, current, max)
 		bag_full = true
 		farming = false
 		local hrp = getHRP()
-		if hrp then hrp.Anchored = false end
 		if start_position and hrp then
 			local tween = TweenService:Create(hrp, TweenInfo.new(1.5, Enum.EasingStyle.Linear), {CFrame = start_position})
 			tween:Play()
@@ -1898,9 +1913,6 @@ local function tweenTo(hrp, targetPos)
 	local duration = distance / farmSpeed
 	if duration < 0.03 then duration = 0.03 end
 	
-	-- Anchor the root during active farming to prevent gravity/physics lift.
-	local farmRoot = hrp
-	farmRoot.Anchored = true
 	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos) * CFrame.Angles(math.rad(90), 0, 0)})
 	tween:Play()
 	
