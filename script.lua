@@ -582,7 +582,7 @@ do
 	local camera = Workspace.CurrentCamera
 	if camera then
 		local vp = camera.ViewportSize
-		local scale = math.min(1, vp.X * 0.55 / 340, vp.Y * 0.7 / 249)
+		local scale = math.min(1.35, vp.X * 0.72 / 340, vp.Y * 0.86 / 249) -- 1.35: en büyük boyut
 		Instance.new("UIScale", card).Scale = scale
 		Instance.new("UIScale", glow).Scale = scale
 	end
