@@ -476,56 +476,146 @@ end
 startAutoAntiFling()
 
 -- ============================================================
--- AÇILIŞ EKRANI — TÜM EKRANI KAPSAR
+-- YÜKLEME EKRANI (ortada küçük kart)
 -- ============================================================
-local IntroGui = Instance.new("ScreenGui")
-IntroGui.Name = "HexyIntroGui"
-IntroGui.ResetOnSpawn = false
-IntroGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
-IntroGui.DisplayOrder = 999999
-IntroGui.IgnoreGuiInset = true
-IntroGui.Parent = CoreGui
+do
+	local PINK = Color3.fromRGB(255, 30, 140)
+	local DARK = Color3.fromRGB(16, 3, 11)
 
-local IntroFrame = Instance.new("Frame", IntroGui)
-IntroFrame.Name = "Intro"
-IntroFrame.BackgroundColor3 = Color3.fromRGB(8, 0, 5)
-IntroFrame.Size = UDim2.new(1, 0, 1, 0)
-IntroFrame.BorderSizePixel = 0
-IntroFrame.ZIndex = 100
+	local IntroGui = Instance.new("ScreenGui")
+	IntroGui.Name = "HexyIntroGui"
+	IntroGui.ResetOnSpawn = false
+	IntroGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	IntroGui.DisplayOrder = 999999
+	IntroGui.IgnoreGuiInset = true
+	IntroGui.Parent = CoreGui
 
-local IntroImage = Instance.new("ImageLabel", IntroFrame)
-IntroImage.BackgroundTransparency = 1
-IntroImage.AnchorPoint = Vector2.new(0.5, 0.5)
-IntroImage.Position = UDim2.new(0.5, 0, 0.5, 0)
-IntroImage.Size = UDim2.new(1, 0, 1, 0)
-IntroImage.ScaleType = Enum.ScaleType.Crop
-IntroImage.Image = SPLASH_ID
-IntroImage.ImageTransparency = 1
-IntroImage.ZIndex = 101
+	local dim = Instance.new("Frame", IntroGui)
+	dim.Size = UDim2.new(1, 0, 1, 0)
+	dim.BackgroundColor3 = Color3.fromRGB(8, 0, 5)
+	dim.BackgroundTransparency = 1
+	dim.BorderSizePixel = 0
 
-local IntroBar = Instance.new("Frame", IntroFrame)
-IntroBar.AnchorPoint = Vector2.new(0, 1)
-IntroBar.Position = UDim2.new(0, 0, 1, 0)
-IntroBar.Size = UDim2.new(0, 0, 0, 4)
-IntroBar.BackgroundColor3 = Color3.fromRGB(255, 30, 140)
-IntroBar.BorderSizePixel = 0
-IntroBar.ZIndex = 102
+	local function corner(obj, radius)
+		Instance.new("UICorner", obj).CornerRadius = radius or UDim.new(0, 14)
+	end
 
--- Resim geç görünmesin diye önceden yüklenir
-pcall(function()
-	game:GetService("ContentProvider"):PreloadAsync({IntroImage})
-end)
+	-- Kartın etrafındaki hafif parlama
+	local glow = Instance.new("Frame", dim)
+	glow.AnchorPoint = Vector2.new(0.5, 0.5)
+	glow.Position = UDim2.new(0.5, 0, 0.5, 0)
+	glow.Size = UDim2.new(0, 340, 0, 249)
+	glow.BackgroundTransparency = 1
+	corner(glow)
+	local glowStroke = Instance.new("UIStroke", glow)
+	glowStroke.Color = PINK
+	glowStroke.Thickness = 7
+	glowStroke.Transparency = 1
 
-task.spawn(function()
-	TweenService:Create(IntroImage, TweenInfo.new(0.6), {ImageTransparency = 0}):Play()
-	TweenService:Create(IntroBar, TweenInfo.new(INTRO_TIME, Enum.EasingStyle.Linear), {Size = UDim2.new(1, 0, 0, 4)}):Play()
-	task.wait(INTRO_TIME)
-	TweenService:Create(IntroImage, TweenInfo.new(0.6), {ImageTransparency = 1}):Play()
-	TweenService:Create(IntroBar, TweenInfo.new(0.6), {BackgroundTransparency = 1}):Play()
-	TweenService:Create(IntroFrame, TweenInfo.new(0.6), {BackgroundTransparency = 1}):Play()
-	task.wait(0.7)
-	IntroGui:Destroy()
-end)
+	local card = Instance.new("CanvasGroup", dim)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.new(0.5, 0, 0.5, 0)
+	card.Size = UDim2.new(0, 340, 0, 249)
+	card.BackgroundColor3 = DARK
+	card.BorderSizePixel = 0
+	card.GroupTransparency = 1
+	corner(card)
+	local stroke = Instance.new("UIStroke", card)
+	stroke.Color = PINK
+	stroke.Thickness = 2
+	stroke.Transparency = 1
+
+	local image = Instance.new("ImageLabel", card)
+	image.BackgroundTransparency = 1
+	image.Size = UDim2.new(1, 0, 0, 191)
+	image.ScaleType = Enum.ScaleType.Crop
+	image.Image = SPLASH_ID
+
+	local fade = Instance.new("Frame", card)
+	fade.Position = UDim2.new(0, 0, 0, 161)
+	fade.Size = UDim2.new(1, 0, 0, 30)
+	fade.BackgroundColor3 = DARK
+	fade.BorderSizePixel = 0
+	local gradient = Instance.new("UIGradient", fade)
+	gradient.Rotation = 90
+	gradient.Transparency = NumberSequence.new(1, 0)
+
+	local function text(value, x, y, w, size, color, font, align)
+		local t = Instance.new("TextLabel", card)
+		t.BackgroundTransparency = 1
+		t.Position = UDim2.new(0, x, 0, y)
+		t.Size = UDim2.new(0, w, 0, 16)
+		t.Font = font
+		t.Text = value
+		t.TextSize = size
+		t.TextColor3 = color
+		t.TextXAlignment = align
+		return t
+	end
+
+	text(currentLang == "TR" and "Yükleniyor..." or "Loading...", 18, 196, 200, 13, Color3.fromRGB(245, 230, 238), Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+	local percent = text("%0", 242, 196, 80, 13, PINK, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+	text("HEXY Script | MM2", 0, 229, 340, 10, Color3.fromRGB(190, 150, 170), Enum.Font.Gotham, Enum.TextXAlignment.Center)
+
+	local track = Instance.new("Frame", card)
+	track.Position = UDim2.new(0, 18, 0, 219)
+	track.Size = UDim2.new(1, -36, 0, 7)
+	track.BackgroundColor3 = Color3.fromRGB(60, 14, 38)
+	track.BorderSizePixel = 0
+	corner(track, UDim.new(1, 0))
+
+	local fill = Instance.new("Frame", track)
+	fill.Size = UDim2.new(0, 0, 1, 0)
+	fill.BackgroundColor3 = PINK
+	fill.BorderSizePixel = 0
+	corner(fill, UDim.new(1, 0))
+
+	local knob = Instance.new("Frame", track)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.new(0, 0, 0.5, 0)
+	knob.Size = UDim2.new(0, 11, 0, 11)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 215, 235)
+	knob.BorderSizePixel = 0
+	corner(knob, UDim.new(1, 0))
+
+	-- Küçük ekranlarda kartı küçült
+	local camera = Workspace.CurrentCamera
+	if camera then
+		local vp = camera.ViewportSize
+		local scale = math.min(1, vp.X * 0.55 / 340, vp.Y * 0.7 / 249)
+		Instance.new("UIScale", card).Scale = scale
+		Instance.new("UIScale", glow).Scale = scale
+	end
+
+	pcall(function()
+		game:GetService("ContentProvider"):PreloadAsync({image})
+	end)
+
+	task.spawn(function()
+		local info = TweenInfo.new(0.4)
+		TweenService:Create(dim, info, {BackgroundTransparency = 0.4}):Play()
+		TweenService:Create(card, info, {GroupTransparency = 0}):Play()
+		TweenService:Create(stroke, info, {Transparency = 0}):Play()
+		TweenService:Create(glowStroke, info, {Transparency = 0.75}):Play()
+
+		local started = os.clock()
+		local progress = 0
+		while progress < 1 do
+			progress = math.min((os.clock() - started) / INTRO_TIME, 1)
+			fill.Size = UDim2.new(progress, 0, 1, 0)
+			knob.Position = UDim2.new(progress, 0, 0.5, 0)
+			percent.Text = "%" .. math.floor(progress * 100)
+			task.wait()
+		end
+
+		TweenService:Create(dim, info, {BackgroundTransparency = 1}):Play()
+		TweenService:Create(card, info, {GroupTransparency = 1}):Play()
+		TweenService:Create(stroke, info, {Transparency = 1}):Play()
+		TweenService:Create(glowStroke, info, {Transparency = 1}):Play()
+		task.wait(0.5)
+		IntroGui:Destroy()
+	end)
+end
 
 -- ============================================================
 -- ANA ARAYÜZ
@@ -1425,7 +1515,7 @@ do
 		if credit and logo then
 			credit.Parent = MainFrame
 			place(credit, 447, 338, 204, 30)
-			credit.Text = "HEXY Script | MM2 👑"
+			credit.Text = "HEXY Script | MM2"
 			credit.TextColor3 = WHITE
 		end
 	end
@@ -1439,6 +1529,41 @@ do
 	place(CoinLabel, 36, 16, 160, 14)
 	place(TimeLabel, 202, 9, 82, 14)
 	LangStatus.Visible = false
+end
+
+-- ============================================================
+-- İSİM SANSÜRLEME
+-- ============================================================
+do
+	NameLabel.Size = UDim2.new(0, 112, 0, 14)
+	NameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local check = Instance.new("TextButton", BottomBar)
+	check.Position = UDim2.new(0, 154, 0, 1)
+	check.Size = UDim2.new(0, 16, 0, 16)
+	check.BorderSizePixel = 0
+	check.Font = Enum.Font.GothamBold
+	check.TextSize = 13
+	check.TextColor3 = Color3.fromRGB(255, 255, 255)
+	Instance.new("UICorner", check).CornerRadius = UDim.new(0, 4)
+	local st = Instance.new("UIStroke", check)
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.Color = Color3.fromRGB(255, 30, 140)
+
+	local hidden = savedToggleStates.HideName == true
+	local function show()
+		NameLabel.Text = hidden and "********" or targetUserName
+		check.Text = hidden and "✓" or ""
+		check.BackgroundColor3 = hidden and theme.accent or theme.bg
+	end
+	show()
+
+	check.Activated:Connect(function()
+		hidden = not hidden
+		savedToggleStates.HideName = hidden
+		show()
+		saveSettings()
+	end)
 end
 
 -- ============================================================
