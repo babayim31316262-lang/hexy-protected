@@ -184,7 +184,7 @@ local BACKGROUND_ID = LOGO_ID -- menü arka planı; farklı görsel için ID ba�
 
 local SPLASH_ID = BANNER_ID                      -- açılış ekranı görseli (HEXY resmi)
 local INTRO_SIZE = 1                             -- yükleme ekranı boyutu (1.2 = daha büyük, 0.8 = daha küçük)
-local MENU_SIZE = 0.8                            -- menü boyutu (1 = büyük, 0.7 = küçük)
+local MENU_SIZE = 1.0                            -- menü boyutu (1 = büyük, 0.7 = küçük)
 local INTRO_TIME = 3                             -- açılış ekranı süresi (saniye)
 
 local theme = {
@@ -257,6 +257,7 @@ local function loadSettings()
 		end
 	end
 	autoSaveEnabled = data.autoSaveEnabled ~= false
+	MENU_SIZE = math.clamp(tonumber(data.menuScale) or MENU_SIZE, 0.6, 1.5)
 	savedToggleStates.AutoSave = autoSaveEnabled
 	farmSpeed = (tonumber(data.farmSpeed) or farmSpeed) >= 21 and 21 or 20
 	autoFarmEnabled = savedToggleStates.AutoFarm == true
@@ -270,6 +271,7 @@ local function saveSettings(force)
 		autoSaveEnabled = autoSaveEnabled,
 		toggles = savedToggleStates,
 		farmSpeed = farmSpeed,
+		menuScale = MENU_SIZE,
 		theme = {
 			bg = colorToArray(theme.bg),
 			bgLight = colorToArray(theme.bgLight),
@@ -843,6 +845,7 @@ do
 	local camera = Workspace.CurrentCamera
 	if camera then
 		local scale = Instance.new("UIScale", MainFrame)
+		scale.Name = "MenuScale"
 		local vp = camera.ViewportSize
 		scale.Scale = math.min(MENU_SIZE, (vp.X - 20) / 660, (vp.Y - 20) / 374)
 	end
@@ -1565,6 +1568,58 @@ do
 		savedToggleStates.HideName = hidden
 		show()
 		saveSettings()
+	end)
+end
+
+-- ============================================================
+-- MENÜYÜ SAĞ ALT KÖŞEDEN SÜRÜKLEYEREK BOYUTLANDIRMA
+-- ============================================================
+do
+	local scale = MainFrame:FindFirstChild("MenuScale") or Instance.new("UIScale", MainFrame)
+
+	local grip = Instance.new("TextButton", MainFrame)
+	grip.Name = "ResizeGrip"
+	grip.AnchorPoint = Vector2.new(1, 1)
+	grip.Position = UDim2.new(1, -2, 1, -2)
+	grip.Size = UDim2.new(0, 22, 0, 22)
+	grip.BackgroundTransparency = 1
+	grip.Text = "◢"
+	grip.TextColor3 = Color3.fromRGB(255, 30, 140)
+	grip.TextSize = 16
+	grip.Font = Enum.Font.GothamBold
+	grip.ZIndex = 30
+
+	local resizing = false
+	local startPoint, startScale
+
+	grip.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			resizing = true
+			startPoint = input.Position
+			startScale = scale.Scale
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if not resizing then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		local delta = input.Position - startPoint
+		local maxSize = 1.6
+		local camera = Workspace.CurrentCamera
+		if camera then
+			local vp = camera.ViewportSize
+			maxSize = math.min(maxSize, (vp.X - 20) / 660, (vp.Y - 20) / 374) -- ekrandan taşmaz
+		end
+		local wanted = startScale + delta.X / 660 + delta.Y / 374
+		MENU_SIZE = math.min(math.max(wanted, 0.6), maxSize)
+		scale.Scale = MENU_SIZE
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if resizing and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+			resizing = false
+			saveSettings()
+		end
 	end)
 end
 
