@@ -149,6 +149,9 @@ local function getHumanoid()
 end
 
 local UNDERGROUND_DEPTH = 15
+local LOBBY_UNDERGROUND_DEPTH = 35
+local COIN_UNDERGROUND_OFFSET = 10
+local WATER_CLEARANCE = 4
 local HORIZONTAL_TILT = math.rad(90)
 local lobbySurfacePosition = nil
 
@@ -175,7 +178,7 @@ local function moveCharacterToLobbyUnderground()
 	if not lobbySurfacePosition then
 		lobbySurfacePosition = root.Position
 	end
-	root.CFrame = horizontalCFrame(lobbySurfacePosition - Vector3.new(0, UNDERGROUND_DEPTH, 0))
+	root.CFrame = horizontalCFrame(lobbySurfacePosition - Vector3.new(0, LOBBY_UNDERGROUND_DEPTH, 0))
 	setCharacterHorizontal(root)
 	root.Anchored = true
 end
@@ -1852,6 +1855,43 @@ CoinCollected.OnClientEvent:Connect(function(_, current, max)
 	end
 end)
 
+local function getSafeUndergroundCoinTarget(coin)
+	local desiredPosition = coin.Position - Vector3.new(0, COIN_UNDERGROUND_OFFSET, 0)
+	local character = LocalPlayer.Character
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {character, coin}
+	params.IgnoreWater = false
+
+	-- Look downward from just above the coin. If water is encountered,
+	-- keep the character's root above its surface with extra clearance.
+	local result = workspace:Raycast(
+		coin.Position + Vector3.new(0, 0.25, 0),
+		Vector3.new(0, -(COIN_UNDERGROUND_OFFSET + 2), 0),
+		params
+	)
+
+	if result then
+		local hitIsWater = result.Material == Enum.Material.Water
+		if result.Instance and result.Instance:IsA("BasePart") then
+			local lowerName = string.lower(result.Instance.Name)
+			if string.find(lowerName, "water", 1, true) then
+				hitIsWater = true
+			end
+		end
+
+		if hitIsWater then
+			local safeY = result.Position.Y + WATER_CLEARANCE
+			if desiredPosition.Y < safeY then
+				desiredPosition = Vector3.new(desiredPosition.X, safeY, desiredPosition.Z)
+			end
+		end
+	end
+
+	return desiredPosition
+end
+
 local function tweenTo(hrp, targetPos)
 	if getgenv()[sessionKey] ~= mySession or not hrp or not hrp.Parent or bag_full or not roundActive or not start_position then return false end
 	
@@ -1891,9 +1931,8 @@ task.spawn(function()
 			if hrp and hrp.Parent then
 				local coin, dist = get_nearest_coin()
 				if coin then
-					-- Aim a little farther below the coin center.
-					-- Keep the offset modest because too much separation can prevent touch registration.
-					local coinTarget = coin.Position - Vector3.new(0, 3.0, 0)
+					-- Stay well below the coin while avoiding any water volume beneath it.
+					local coinTarget = getSafeUndergroundCoinTarget(coin)
 					if tweenTo(hrp, coinTarget) then
 						if firetouchinterest then
 							pcall(function() firetouchinterest(hrp, coin, 0) end)
