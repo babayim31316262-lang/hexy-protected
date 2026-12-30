@@ -765,8 +765,9 @@ end
 
 local MainTabBtn = createTabBtn("Farm", L("mainTab"), 10)
 local MiscTabBtn = createTabBtn("Misc", L("miscTab"), 52)
+local PlayersTabBtn = createTabBtn("Players", currentLang == "TR" and "Oyuncular" or "Players", 94)
 
-tabButtons = {MainTabBtn, MiscTabBtn}
+tabButtons = {MainTabBtn, MiscTabBtn, PlayersTabBtn}
 
 -- Pembe başlık, logo paneli ve durum kutusu
 do
@@ -881,8 +882,18 @@ MiscContent.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 75)
 MiscContent.CanvasSize = UDim2.new(0, 0, 0, 0)
 MiscContent.Visible = false
 
+-- Sunucudaki oyuncuların canlı listesi
+local PlayersContent = Instance.new("ScrollingFrame", ContentFrame)
+PlayersContent.Name = "PlayersContent"
+PlayersContent.Size = UDim2.new(1, -10, 1, -5)
+PlayersContent.Position = UDim2.new(0, 5, 0, 5)
+PlayersContent.BackgroundTransparency = 1
+PlayersContent.BorderSizePixel = 0
+PlayersContent.ScrollBarThickness = 3
+PlayersContent.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayersContent.Visible = false
 
-local contentsList = {MainContent, MiscContent}
+local contentsList = {MainContent, MiscContent, PlayersContent}
 for _, scroll in ipairs(contentsList) do
 	local list = Instance.new("UIListLayout", scroll)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
@@ -896,7 +907,7 @@ end
 
 -- Sekme Değiştirme
 local function switchTab(tabName)
-	local contents = {Farm = MainContent, Misc = MiscContent}
+	local contents = {Farm = MainContent, Misc = MiscContent, Players = PlayersContent}
 	for _, btn in ipairs(tabButtons) do
 		if btn.Name == tabName .. "Tab" then
 			btn.BackgroundColor3 = Color3.fromRGB(120, 12, 70)
@@ -913,6 +924,280 @@ end
 
 MainTabBtn.MouseButton1Click:Connect(function() switchTab("Farm") end)
 MiscTabBtn.MouseButton1Click:Connect(function() switchTab("Misc") end)
+PlayersTabBtn.MouseButton1Click:Connect(function() switchTab("Players") end)
+
+-- Oyuncu listesi: oyuncu girince/çıkınca anında güncellenir.
+local PlayersHeader = Instance.new("TextLabel", PlayersContent)
+PlayersHeader.Name = "PlayersHeader"
+PlayersHeader.Size = UDim2.new(1, -8, 0, 28)
+PlayersHeader.BackgroundTransparency = 1
+PlayersHeader.Text = currentLang == "TR" and "SUNUCUDAKİ OYUNCULAR" or "PLAYERS IN SERVER"
+PlayersHeader.TextColor3 = theme.accent
+PlayersHeader.TextSize = 13
+PlayersHeader.Font = Enum.Font.GothamBold
+PlayersHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local PlayersCount = Instance.new("TextLabel", PlayersContent)
+PlayersCount.Name = "PlayersCount"
+PlayersCount.Size = UDim2.new(1, -8, 0, 20)
+PlayersCount.BackgroundTransparency = 1
+PlayersCount.Text = "0/" .. tostring(Players.MaxPlayers)
+PlayersCount.TextColor3 = theme.textDim
+PlayersCount.TextSize = 11
+PlayersCount.Font = Enum.Font.Gotham
+PlayersCount.TextXAlignment = Enum.TextXAlignment.Left
+
+local playerRows = {}
+
+-- En fazla 4 oyuncu seçimi; oyuncu listesi canlı kalır.
+local selectedPlayers = {}
+local selectedLookup = {}
+local selectedSummary = Instance.new("TextLabel", PlayersContent)
+selectedSummary.Name = "SelectedPlayersSummary"
+selectedSummary.Size = UDim2.new(1, -8, 0, 34)
+selectedSummary.BackgroundTransparency = 1
+selectedSummary.Text = currentLang == "TR" and "Seçilen: 0/4" or "Selected: 0/4"
+selectedSummary.TextColor3 = theme.textDim
+selectedSummary.TextSize = 11
+selectedSummary.Font = Enum.Font.Gotham
+selectedSummary.TextXAlignment = Enum.TextXAlignment.Left
+selectedSummary.LayoutOrder = 1
+
+local function updateSelectedSummary()
+    local names = {}
+    for i, player in ipairs(selectedPlayers) do
+        if player and player.Parent == Players then
+            table.insert(names, tostring(i) .. ". " .. player.Name)
+        end
+    end
+    local prefix = currentLang == "TR" and "Seçilen: " or "Selected: "
+    selectedSummary.Text = prefix .. tostring(#selectedPlayers) .. "/4" .. (#names > 0 and "  |  " .. table.concat(names, ", ") or "")
+end
+
+local function setPlayerSelected(player, shouldSelect, button)
+    if shouldSelect and not selectedLookup[player] then
+        if #selectedPlayers >= 4 then
+            if button then
+                button.Text = currentLang == "TR" and "MAX" or "MAX"
+                task.delay(0.8, function()
+                    if button and button.Parent and not selectedLookup[player] then
+                        button.Text = currentLang == "TR" and "SEÇ" or "ADD"
+                    end
+                end)
+            end
+            return
+        end
+        table.insert(selectedPlayers, player)
+        selectedLookup[player] = true
+    elseif not shouldSelect and selectedLookup[player] then
+        selectedLookup[player] = nil
+        for i, selected in ipairs(selectedPlayers) do
+            if selected == player then table.remove(selectedPlayers, i) break end
+        end
+    end
+    if button and button.Parent then
+        button.Text = selectedLookup[player] and (currentLang == "TR" and "SEÇİLDİ" or "ADDED") or (currentLang == "TR" and "SEÇ" or "ADD")
+        button.BackgroundColor3 = selectedLookup[player] and theme.accent or theme.bg
+    end
+    updateSelectedSummary()
+end
+
+local function getMM2Role(player)
+	local character = player.Character
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	local hasKnife, hasGun = false, false
+	local function inspect(container)
+		if not container then return end
+		for _, item in ipairs(container:GetChildren()) do
+			if item:IsA("Tool") then
+				local n = string.lower(item.Name)
+				if n:find("knife", 1, true) then hasKnife = true end
+				if n == "gun" or n:find("revolver", 1, true) then hasGun = true end
+			end
+		end
+	end
+	inspect(character)
+	inspect(backpack)
+	if hasKnife then return currentLang == "TR" and "KATİL" or "MURDERER", Color3.fromRGB(235, 75, 90) end
+	if hasGun then return currentLang == "TR" and "ŞERİF" or "SHERIFF", Color3.fromRGB(80, 160, 255) end
+	return currentLang == "TR" and "MASUM" or "INNOCENT", Color3.fromRGB(100, 205, 135)
+end
+
+local function removePlayerRow(player)
+    if selectedLookup[player] then setPlayerSelected(player, false, nil) end
+	local row = playerRows[player]
+	if row then
+		if row.connections then
+			for _, connection in ipairs(row.connections) do pcall(function() connection:Disconnect() end) end
+		end
+		if row.frame then row.frame:Destroy() end
+		playerRows[player] = nil
+	end
+end
+
+local function addPlayerRow(player)
+	if playerRows[player] then return end
+	local frame = Instance.new("Frame", PlayersContent)
+	frame.Name = "Player_" .. tostring(player.UserId)
+	frame.Size = UDim2.new(1, -8, 0, 58)
+	frame.BackgroundColor3 = theme.bgLighter
+	frame.BackgroundTransparency = 0.08
+	frame.BorderSizePixel = 0
+	frame.LayoutOrder = player.UserId
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+	local stroke = Instance.new("UIStroke", frame)
+	stroke.Color = theme.border
+	stroke.Transparency = 0.35
+
+	local avatar = Instance.new("ImageLabel", frame)
+	avatar.Name = "Avatar"
+	avatar.Size = UDim2.new(0, 44, 0, 44)
+	avatar.Position = UDim2.new(0, 7, 0, 7)
+	avatar.BackgroundColor3 = theme.bg
+	avatar.BorderSizePixel = 0
+	avatar.Image = ""
+	Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
+
+	local username = Instance.new("TextLabel", frame)
+	username.Name = "Username"
+	username.BackgroundTransparency = 1
+	username.Position = UDim2.new(0, 60, 0, 8)
+	username.Size = UDim2.new(1, -126, 0, 20)
+	username.Text = "@" .. player.Name
+	username.TextColor3 = theme.text
+	username.TextSize = 12
+	username.Font = Enum.Font.GothamBold
+	username.TextXAlignment = Enum.TextXAlignment.Left
+	username.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local roleLabel = Instance.new("TextLabel", frame)
+	roleLabel.Name = "Role"
+	roleLabel.BackgroundTransparency = 1
+	roleLabel.Position = UDim2.new(0, 60, 0, 30)
+	roleLabel.Size = UDim2.new(1, -126, 0, 17)
+	roleLabel.Text = currentLang == "TR" and "Rol kontrol ediliyor..." or "Checking role..."
+	roleLabel.TextColor3 = theme.textDim
+	roleLabel.TextSize = 10
+	roleLabel.Font = Enum.Font.Gotham
+	roleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+    local selectButton = Instance.new("TextButton", frame)
+    selectButton.Name = "SelectPlayer"
+    selectButton.Size = UDim2.new(0, 56, 0, 25)
+    selectButton.Position = UDim2.new(1, -64, 0.5, -12)
+    selectButton.BackgroundColor3 = theme.bg
+    selectButton.BorderSizePixel = 0
+    selectButton.Text = currentLang == "TR" and "SEÇ" or "ADD"
+    selectButton.TextColor3 = theme.text
+    selectButton.TextSize = 9
+    selectButton.Font = Enum.Font.GothamBold
+    selectButton.AutoButtonColor = true
+    Instance.new("UICorner", selectButton).CornerRadius = UDim.new(0, 6)
+    selectButton.MouseButton1Click:Connect(function()
+        setPlayerSelected(player, not selectedLookup[player], selectButton)
+    end)
+
+	local entry = {frame = frame, role = roleLabel, selectButton = selectButton, connections = {}}
+	playerRows[player] = entry
+	local function refreshRole()
+		if not frame.Parent then return end
+		local role, color = getMM2Role(player)
+		roleLabel.Text = role
+		roleLabel.TextColor3 = color
+	end
+	if player.CharacterAdded then
+		table.insert(entry.connections, player.CharacterAdded:Connect(function()
+			task.delay(0.5, refreshRole)
+		end))
+	end
+	if player.Character then
+		table.insert(entry.connections, player.Character.ChildAdded:Connect(refreshRole))
+		table.insert(entry.connections, player.Character.ChildRemoved:Connect(refreshRole))
+	end
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		table.insert(entry.connections, backpack.ChildAdded:Connect(refreshRole))
+		table.insert(entry.connections, backpack.ChildRemoved:Connect(refreshRole))
+	end
+	task.spawn(function()
+		local ok, image = pcall(function()
+			return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+		end)
+		if ok and avatar.Parent and playerRows[player] == entry then avatar.Image = image end
+	end)
+    if selectedLookup[player] then
+        selectButton.Text = currentLang == "TR" and "SEÇİLDİ" or "ADDED"
+        selectButton.BackgroundColor3 = theme.accent
+    end
+	refreshRole()
+end
+
+-- Player Actions: Fling düğmesi şimdilik bilerek devre dışı.
+local actionsHeader = Instance.new("TextLabel", PlayersContent)
+actionsHeader.Name = "PlayerActionsHeader"
+actionsHeader.Size = UDim2.new(1, -8, 0, 26)
+actionsHeader.BackgroundTransparency = 1
+actionsHeader.Text = currentLang == "TR" and "OYUNCU İŞLEMLERİ" or "PLAYER ACTIONS"
+actionsHeader.TextColor3 = theme.accent
+actionsHeader.TextSize = 13
+actionsHeader.Font = Enum.Font.GothamBold
+actionsHeader.TextXAlignment = Enum.TextXAlignment.Left
+actionsHeader.LayoutOrder = 2147483000
+
+local flingButton = Instance.new("TextButton", PlayersContent)
+flingButton.Name = "FlingDisabled"
+flingButton.Size = UDim2.new(1, -8, 0, 34)
+flingButton.BackgroundColor3 = theme.bgLighter
+flingButton.BackgroundTransparency = 0.35
+flingButton.BorderSizePixel = 0
+flingButton.Text = currentLang == "TR" and "FLING  •  YAKINDA" or "FLING  •  COMING SOON"
+flingButton.TextColor3 = theme.textDim
+flingButton.TextSize = 11
+flingButton.Font = Enum.Font.GothamBold
+flingButton.AutoButtonColor = false
+flingButton.Active = false
+flingButton.Selectable = false
+flingButton.LayoutOrder = 2147483001
+Instance.new("UICorner", flingButton).CornerRadius = UDim.new(0, 8)
+local flingStroke = Instance.new("UIStroke", flingButton)
+flingStroke.Color = theme.border
+flingStroke.Transparency = 0.55
+table.insert(themeElements, {obj = flingButton, prop = "BackgroundColor3", key = "bgLighter"})
+table.insert(themeElements, {obj = flingStroke, prop = "Color", key = "border"})
+
+local function refreshPlayersList()
+	local current = Players:GetPlayers()
+	PlayersCount.Text = tostring(#current) .. "/" .. tostring(Players.MaxPlayers)
+	for _, player in ipairs(current) do addPlayerRow(player) end
+	for player in pairs(playerRows) do
+		if player.Parent ~= Players then removePlayerRow(player) end
+	end
+end
+
+Players.PlayerAdded:Connect(function(player)
+	addPlayerRow(player)
+	refreshPlayersList()
+end)
+Players.PlayerRemoving:Connect(function(player)
+	removePlayerRow(player)
+	refreshPlayersList()
+end)
+for _, player in ipairs(Players:GetPlayers()) do addPlayerRow(player) end
+refreshPlayersList()
+task.spawn(function()
+	while ScreenGui.Parent do
+		for player, entry in pairs(playerRows) do
+			if player.Parent == Players then
+				local role, color = getMM2Role(player)
+				if entry.role and entry.role.Parent then
+					entry.role.Text = role
+					entry.role.TextColor3 = color
+				end
+			end
+		end
+		task.wait(1)
+	end
+end)
 
 -- ============================================================
 -- TEMA UYGULAMA
@@ -932,6 +1217,12 @@ local function applyTheme()
 	MainStroke.Color = theme.border
 	Title.TextColor3 = theme.text
 	LangLabel.TextColor3 = theme.textDim
+    for player, entry in pairs(playerRows) do
+        if entry.selectButton and entry.selectButton.Parent then
+            entry.selectButton.BackgroundColor3 = selectedLookup[player] and theme.accent or theme.bg
+            entry.selectButton.TextColor3 = theme.text
+        end
+    end
 end
 
 -- ============================================================
