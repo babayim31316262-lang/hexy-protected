@@ -184,6 +184,7 @@ local BACKGROUND_ID = LOGO_ID -- menü arka planı; farklı görsel için ID ba�
 
 local SPLASH_ID = BANNER_ID                      -- açılış ekranı görseli (HEXY resmi)
 local INTRO_SIZE = 1                             -- yükleme ekranı boyutu (1.2 = daha büyük, 0.8 = daha küçük)
+local MENU_SIZE = 0.8                            -- menü boyutu (1 = büyük, 0.7 = küçük)
 local INTRO_TIME = 3                             -- açılış ekranı süresi (saniye)
 
 local theme = {
@@ -556,7 +557,7 @@ do
 
 	text(currentLang == "TR" and "Yükleniyor..." or "Loading...", 18, 196, 200, 13, Color3.fromRGB(245, 230, 238), Enum.Font.GothamBold, Enum.TextXAlignment.Left)
 	local percent = text("%0", 242, 196, 80, 13, PINK, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
-	text("HEXY Script | MM2 • v4", 0, 229, 340, 10, Color3.fromRGB(190, 150, 170), Enum.Font.Gotham, Enum.TextXAlignment.Center)
+	text("HEXY Script | MM2", 0, 229, 340, 10, Color3.fromRGB(190, 150, 170), Enum.Font.Gotham, Enum.TextXAlignment.Center)
 
 	local track = Instance.new("Frame", card)
 	track.Position = UDim2.new(0, 18, 0, 219)
@@ -583,7 +584,7 @@ do
 	local camera = Workspace.CurrentCamera
 	if camera then
 		local vp = camera.ViewportSize
-		local scale = math.min(2.4, vp.X * 0.7 / 340, vp.Y * 0.96 / 249) * INTRO_SIZE
+		local scale = math.min(1.5, vp.X * 0.6 / 340, vp.Y * 0.8 / 249) * INTRO_SIZE
 		Instance.new("UIScale", card).Scale = scale
 		Instance.new("UIScale", glow).Scale = scale
 	end
@@ -843,7 +844,7 @@ do
 	if camera then
 		local scale = Instance.new("UIScale", MainFrame)
 		local vp = camera.ViewportSize
-		scale.Scale = math.min(1, (vp.X - 20) / 660, (vp.Y - 20) / 374)
+		scale.Scale = math.min(MENU_SIZE, (vp.X - 20) / 660, (vp.Y - 20) / 374)
 	end
 end
 
