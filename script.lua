@@ -337,14 +337,14 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 		return
 	end
 	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	if farming or resetting then
-		-- Keep every body part non-collidable while moving/collecting coins.
-		-- This prevents physical pushing between players without changing
-		-- the original coin target or touch sequence.
+		-- Release the idle anchor before any round movement or reset tween.
+		if hrp then hrp.Anchored = false end
+		-- Keep body parts non-collidable during the existing farm movement.
 		if char then disableCharacterCollisions(char) end
 		return
 	end
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not hrp or not hum or hum.Health <= 0 then return end
 	local params = RaycastParams.new()
@@ -367,11 +367,11 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 	hum.JumpPower = 0
 	hum.PlatformStand = true
 	hum.Sit = false
-	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 3.0, hrp.Position.Z)
+	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 3.5, hrp.Position.Z)
 	local flatCFrame = CFrame.new(target) * CFrame.Angles(math.rad(90), 0, 0)
-	if (hrp.Position - target).Magnitude > 0.15 or math.abs(hrp.CFrame.LookVector.Y) > 0.1 then
-		hrp.CFrame = flatCFrame
-	end
+	-- Reapply the exact idle pose and anchor the root to prevent physics lift.
+	hrp.CFrame = flatCFrame
+	hrp.Anchored = true
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.AssemblyAngularVelocity = Vector3.zero
 end)
@@ -1870,6 +1870,7 @@ CoinCollected.OnClientEvent:Connect(function(_, current, max)
 		bag_full = true
 		farming = false
 		local hrp = getHRP()
+		if hrp then hrp.Anchored = false end
 		if start_position and hrp then
 			local tween = TweenService:Create(hrp, TweenInfo.new(1.5, Enum.EasingStyle.Linear), {CFrame = start_position})
 			tween:Play()
@@ -1897,6 +1898,9 @@ local function tweenTo(hrp, targetPos)
 	local duration = distance / farmSpeed
 	if duration < 0.03 then duration = 0.03 end
 	
+	-- Anchor the root during active farming to prevent gravity/physics lift.
+	local farmRoot = hrp
+	farmRoot.Anchored = true
 	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos) * CFrame.Angles(math.rad(90), 0, 0)})
 	tween:Play()
 	
