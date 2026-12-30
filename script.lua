@@ -182,6 +182,9 @@ local LOGO_ID = "rbxassetid://71738305884367"   -- ana görsel (sağ panel)
 local TOGGLE_ID = "rbxassetid://71738305884367" -- açma/kapama düğmesi
 local BACKGROUND_ID = LOGO_ID -- menü arka planı; farklı görsel için ID bağlantısını değiştir
 
+local SPLASH_ID = BANNER_ID                      -- açılış ekranı görseli (HEXY resmi)
+local INTRO_TIME = 3                             -- açılış ekranı süresi (saniye)
+
 local theme = {
 	bg = Color3.fromRGB(14, 4, 10),
 	bgLight = Color3.fromRGB(28, 6, 18),
@@ -473,7 +476,7 @@ end
 startAutoAntiFling()
 
 -- ============================================================
--- AÇILIŞ ANİMASYONU — TÜM EKRANI KAPSAR
+-- AÇILIŞ EKRANI — TÜM EKRANI KAPSAR
 -- ============================================================
 local IntroGui = Instance.new("ScreenGui")
 IntroGui.Name = "HexyIntroGui"
@@ -483,88 +486,44 @@ IntroGui.DisplayOrder = 999999
 IntroGui.IgnoreGuiInset = true
 IntroGui.Parent = CoreGui
 
-local IntroFrame = Instance.new("Frame")
+local IntroFrame = Instance.new("Frame", IntroGui)
 IntroFrame.Name = "Intro"
-IntroFrame.Parent = IntroGui
-IntroFrame.BackgroundColor3 = Color3.fromRGB(5, 5, 8)
+IntroFrame.BackgroundColor3 = Color3.fromRGB(8, 0, 5)
 IntroFrame.Size = UDim2.new(1, 0, 1, 0)
 IntroFrame.BorderSizePixel = 0
 IntroFrame.ZIndex = 100
 
-local IntroText = Instance.new("TextLabel", IntroFrame)
-IntroText.Size = UDim2.new(1, 0, 1, 0)
-IntroText.BackgroundTransparency = 1
-IntroText.Font = Enum.Font.GothamBlack
-IntroText.Text = "HEXY"
-IntroText.TextColor3 = Color3.fromRGB(255, 255, 255)
-IntroText.TextSize = 72
-IntroText.TextTransparency = 1
-IntroText.ZIndex = 101
-
-local IntroGlow = Instance.new("TextLabel", IntroFrame)
-IntroGlow.Size = UDim2.new(1, 0, 1, 0)
-IntroGlow.BackgroundTransparency = 1
-IntroGlow.Font = Enum.Font.GothamBlack
-IntroGlow.Text = "HEXY"
-IntroGlow.TextColor3 = Color3.fromRGB(255, 30, 140)
-IntroGlow.TextSize = 72
-IntroGlow.TextTransparency = 1
-IntroGlow.ZIndex = 100
-IntroGlow.Position = UDim2.new(0, 0, 0, 2)
-
-local IntroSub = Instance.new("TextLabel", IntroFrame)
-IntroSub.Size = UDim2.new(1, 0, 0, 20)
-IntroSub.Position = UDim2.new(0, 0, 0.55, 0)
-IntroSub.BackgroundTransparency = 1
-IntroSub.Font = Enum.Font.Gotham
-IntroSub.Text = "MM2 FARM HUB"
-IntroSub.TextColor3 = Color3.fromRGB(150, 150, 160)
-IntroSub.TextSize = 14
-IntroSub.TextTransparency = 1
-IntroSub.ZIndex = 101
+local IntroImage = Instance.new("ImageLabel", IntroFrame)
+IntroImage.BackgroundTransparency = 1
+IntroImage.AnchorPoint = Vector2.new(0.5, 0.5)
+IntroImage.Position = UDim2.new(0.5, 0, 0.5, 0)
+IntroImage.Size = UDim2.new(1, 0, 1, 0)
+IntroImage.ScaleType = Enum.ScaleType.Crop
+IntroImage.Image = SPLASH_ID
+IntroImage.ImageTransparency = 1
+IntroImage.ZIndex = 101
 
 local IntroBar = Instance.new("Frame", IntroFrame)
-IntroBar.Size = UDim2.new(0, 0, 0, 2)
-IntroBar.Position = UDim2.new(0.5, 0, 0.62, 0)
-IntroBar.AnchorPoint = Vector2.new(0.5, 0)
+IntroBar.AnchorPoint = Vector2.new(0, 1)
+IntroBar.Position = UDim2.new(0, 0, 1, 0)
+IntroBar.Size = UDim2.new(0, 0, 0, 4)
 IntroBar.BackgroundColor3 = Color3.fromRGB(255, 30, 140)
 IntroBar.BorderSizePixel = 0
-IntroBar.ZIndex = 101
+IntroBar.ZIndex = 102
 
--- Açılışta HEXY yazısı yerine görsel (banner yoksa ana görsel)
-local introImageId = BANNER_ID ~= "" and BANNER_ID or LOGO_ID
-local IntroImage = nil
-if introImageId ~= "" then
-	IntroImage = Instance.new("ImageLabel", IntroFrame)
-	IntroImage.BackgroundTransparency = 1
-	IntroImage.AnchorPoint = Vector2.new(0.5, 0.5)
-	IntroImage.Position = UDim2.new(0.5, 0, 0.4, 0)
-	IntroImage.Size = BANNER_ID ~= "" and UDim2.new(0.7, 0, 0.25, 0) or UDim2.new(0.4, 0, 0.4, 0)
-	IntroImage.ScaleType = Enum.ScaleType.Fit
-	IntroImage.Image = introImageId
-	IntroImage.ImageTransparency = 1
-	IntroImage.ZIndex = 101
-	IntroText.Visible = false
-	IntroGlow.Visible = false
-	IntroSub.Position = UDim2.new(0, 0, 0.64, 0)
-	IntroBar.Position = UDim2.new(0.5, 0, 0.7, 0)
-end
+-- Resim geç görünmesin diye önceden yüklenir
+pcall(function()
+	game:GetService("ContentProvider"):PreloadAsync({IntroImage})
+end)
 
 task.spawn(function()
-	TweenService:Create(IntroText, TweenInfo.new(0.8), {TextTransparency = 0}):Play()
-	if IntroImage then TweenService:Create(IntroImage, TweenInfo.new(0.8), {ImageTransparency = 0}):Play() end
-	TweenService:Create(IntroGlow, TweenInfo.new(0.8), {TextTransparency = 0.6}):Play()
-	TweenService:Create(IntroSub, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.3), {TextTransparency = 0}):Play()
-	task.wait(0.5)
-	TweenService:Create(IntroBar, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(0, 200, 0, 2)}):Play()
-	task.wait(1.8)
-	TweenService:Create(IntroText, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
-	if IntroImage then TweenService:Create(IntroImage, TweenInfo.new(0.6), {ImageTransparency = 1}):Play() end
-	TweenService:Create(IntroGlow, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
-	TweenService:Create(IntroSub, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
+	TweenService:Create(IntroImage, TweenInfo.new(0.6), {ImageTransparency = 0}):Play()
+	TweenService:Create(IntroBar, TweenInfo.new(INTRO_TIME, Enum.EasingStyle.Linear), {Size = UDim2.new(1, 0, 0, 4)}):Play()
+	task.wait(INTRO_TIME)
+	TweenService:Create(IntroImage, TweenInfo.new(0.6), {ImageTransparency = 1}):Play()
 	TweenService:Create(IntroBar, TweenInfo.new(0.6), {BackgroundTransparency = 1}):Play()
-	TweenService:Create(IntroFrame, TweenInfo.new(0.8), {BackgroundTransparency = 1}):Play()
-	task.wait(1)
+	TweenService:Create(IntroFrame, TweenInfo.new(0.6), {BackgroundTransparency = 1}):Play()
+	task.wait(0.7)
 	IntroGui:Destroy()
 end)
 
@@ -585,16 +544,16 @@ MainFrame.Parent = ScreenGui
 MainFrame.BackgroundColor3 = theme.bg
 MainFrame.BackgroundTransparency = theme.transparency
 MainFrame.BorderSizePixel = 0
-MainFrame.Size = UDim2.new(0, 660, 0, 390)
+MainFrame.Size = UDim2.new(0, 660, 0, 374)
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 MainFrame.ClipsDescendants = true
 MainFrame.Visible = false
 
-task.delay(2.2, function()
+task.delay(INTRO_TIME, function()
 	MainFrame.Visible = true
 	TweenService:Create(MainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.new(0, 660, 0, 390)
+		Size = UDim2.new(0, 660, 0, 374)
 	}):Play()
 end)
 
@@ -720,7 +679,7 @@ do
 		bg.Size = UDim2.new(1, 0, 1, 0)
 		bg.Image = BACKGROUND_ID
 		bg.ScaleType = Enum.ScaleType.Crop
-		bg.ImageTransparency = 0.7
+		bg.ImageTransparency = 0.5
 		bg.ZIndex = 0
 		Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 12)
 	end
@@ -771,6 +730,7 @@ do
 	end
 
 	local panel = box(MainFrame, UDim2.new(0, 162, 1, -138), UDim2.new(1, -166, 0, 84))
+	panel.Name = "LogoPanel"
 	if LOGO_ID ~= "" then
 		local logo = Instance.new("ImageLabel", panel)
 		logo.BackgroundTransparency = 1
@@ -783,7 +743,8 @@ do
 	end
 	label(panel, "HEXY Script | MM2", UDim2.new(1, 0, 0, 20), UDim2.new(0, 0, 1, -26), 11, Enum.Font.GothamBold)
 
-	local status = box(Sidebar, UDim2.new(1, -8, 0, 42), UDim2.new(0, 4, 1, -46))
+	local status = box(Sidebar, UDim2.new(1, 0, 0, 45), UDim2.new(0, 0, 1, -45))
+	status.Name = "StatusBox"
 	label(status, currentLang == "TR" and "Durum: Hazır!" or "Status: Ready!", UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0), 12, Enum.Font.GothamBold)
 
 	-- Küçük ekranlarda menüyü sığdır
@@ -791,7 +752,7 @@ do
 	if camera then
 		local scale = Instance.new("UIScale", MainFrame)
 		local vp = camera.ViewportSize
-		scale.Scale = math.min(1, (vp.X - 20) / 660, (vp.Y - 20) / 390)
+		scale.Scale = math.min(1, (vp.X - 20) / 660, (vp.Y - 20) / 374)
 	end
 end
 
@@ -1231,6 +1192,256 @@ LangStatus.TextSize = 10
 LangStatus.TextXAlignment = Enum.TextXAlignment.Right
 
 -- ============================================================
+-- YENİ GÖRÜNÜM (sadece tasarım)
+-- ============================================================
+do
+	local PINK = Color3.fromRGB(255, 30, 140)
+	local WHITE = Color3.fromRGB(255, 255, 255)
+
+	local function place(obj, x, y, w, h)
+		obj.Position = UDim2.new(0, x, 0, y)
+		obj.Size = UDim2.new(0, w, 0, h)
+	end
+
+	local function outline(obj, transparency)
+		local st = obj:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke", obj)
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Color = PINK
+		st.Thickness = 1
+		st.Transparency = transparency or 0.35
+		if not obj:FindFirstChildOfClass("UICorner") then
+			Instance.new("UICorner", obj).CornerRadius = UDim.new(0, 8)
+		end
+	end
+
+	-- Başlık: HEXY yazısı kesilmeden görünür
+	TopBar.Size = UDim2.new(1, 0, 0, 94)
+	TopBar.ClipsDescendants = true
+	local banner = TopBar:FindFirstChildOfClass("ImageLabel")
+	if banner then
+		banner.AnchorPoint = Vector2.new(0.5, 0.5)
+		banner.Position = UDim2.new(0.5, 0, 0.5, 0)
+		banner.Size = UDim2.new(0, 480, 0, 270)
+		banner.ScaleType = Enum.ScaleType.Fit
+		local fade = Instance.new("UIGradient", banner) -- kenarları yumuşatır
+		fade.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.15, 0),
+			NumberSequenceKeypoint.new(0.85, 0),
+			NumberSequenceKeypoint.new(1, 1)
+		})
+	end
+	if LOGO_ID ~= "" then
+		local mini = Instance.new("ImageLabel", TopBar)
+		mini.BackgroundTransparency = 1
+		mini.Image = LOGO_ID
+		mini.ZIndex = 4
+		place(mini, 10, 20, 50, 50)
+		Instance.new("UICorner", mini).CornerRadius = UDim.new(1, 0)
+	end
+
+	-- Sol menü
+	place(Sidebar, 9, 100, 130, 266)
+	Sidebar.BackgroundTransparency = 1
+	SidebarStroke.Enabled = false
+	for i, btn in ipairs(tabButtons) do
+		place(btn, 0, (i - 1) * 38, 130, 34)
+		btn.Text = "             " .. btn.Text
+
+		-- Pembe ikonlar (ID gerektirmez)
+		local icon = Instance.new("Frame", btn)
+		icon.BackgroundTransparency = 1
+		icon.AnchorPoint = Vector2.new(0, 0.5)
+		icon.Position = UDim2.new(0, 11, 0.5, 0)
+		icon.Size = UDim2.new(0, 24, 0, 22)
+
+		local function shape(x, y, w, h, round, color, rotation)
+			local f = Instance.new("Frame", icon)
+			f.BorderSizePixel = 0
+			f.BackgroundColor3 = color or PINK
+			f.AnchorPoint = Vector2.new(0.5, 0.5)
+			place(f, x, y, w, h)
+			f.Rotation = rotation or 0
+			Instance.new("UICorner", f).CornerRadius = round
+			return f
+		end
+
+		if i == 1 then -- coin yığını
+			for _, y in ipairs({3, 8, 13, 18}) do
+				shape(17, y, 14, 4, UDim.new(1, 0))
+			end
+			for _, y in ipairs({14, 19}) do
+				shape(6, y, 12, 4, UDim.new(1, 0))
+			end
+		else -- dişli
+			for _, angle in ipairs({0, 45, 90, 135}) do
+				shape(12, 11, 5, 22, UDim.new(0, 1), PINK, angle)
+			end
+			shape(12, 11, 17, 17, UDim.new(1, 0))
+			shape(12, 11, 7, 7, UDim.new(1, 0), theme.bg)
+		end
+		btn.TextXAlignment = Enum.TextXAlignment.Left
+		outline(btn, 0.3)
+	end
+
+	local status = Sidebar:FindFirstChild("StatusBox")
+	if status then
+		outline(status, 0.3)
+		local t = status:FindFirstChildOfClass("TextLabel")
+		if t then
+			t.Text = currentLang == "TR" and "✅  Durum:\nHazır!" or "✅  Status:\nReady!"
+		end
+	end
+
+	-- Orta alan
+	place(ContentFrame, 147, 100, 292, 232)
+	ContentFrame.BackgroundColor3 = theme.bg
+	ContentFrame.BackgroundTransparency = 0.25
+	outline(ContentFrame)
+
+	local function section(text, order)
+		local t = Instance.new("TextLabel", MainContent)
+		t.BackgroundTransparency = 1
+		t.Size = UDim2.new(1, -10, 0, 22)
+		t.Font = Enum.Font.GothamBold
+		t.Text = "◆  " .. text
+		t.TextColor3 = WHITE
+		t.TextSize = 15
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.LayoutOrder = order
+	end
+	MainContent:FindFirstChildOfClass("UIListLayout").Padding = UDim.new(0, 5)
+	MainContent.ScrollBarImageColor3 = PINK
+	section("Farm", 1)
+	section(currentLang == "TR" and "Diğer" or "Other", 6)
+
+	local rows = {}
+	for _, child in ipairs(MainContent:GetChildren()) do
+		if child:IsA("Frame") then table.insert(rows, child) end
+	end
+	-- Sıra: Oto Farm, Oto Reset, Anti-AFK, Noclip, Hız
+	local order = {2, 3, 7, 8, 4}
+	for i, row in ipairs(rows) do
+		row.LayoutOrder = order[i] or 9
+		row.BackgroundColor3 = theme.bg
+		outline(row, 0.7)
+	end
+	WarningLabel.LayoutOrder = 5
+
+	-- Hız satırı tek sıra
+	speedInputFrame.Size = UDim2.new(1, -10, 0, 36)
+	local speedTitle = speedInputFrame:FindFirstChildOfClass("TextLabel")
+	place(speedTitle, 12, 0, 160, 36)
+	speedTitle.TextColor3 = WHITE
+	speedTitle.TextSize = 12
+	speedBox.Position = UDim2.new(1, -58, 0.5, -12)
+	speedBox.Size = UDim2.new(0, 48, 0, 24)
+	outline(speedBox, 0.3)
+
+	-- Hız kaydırıcısı: sadece 20 veya 21, elle yazılamaz
+	speedTitle.Size = UDim2.new(0, 100, 0, 36)
+	speedBox.TextEditable = false
+	speedBox.Active = false
+	speedBox.Selectable = false
+
+	local hit = Instance.new("TextButton", speedInputFrame)
+	hit.BackgroundTransparency = 1
+	hit.Text = ""
+	hit.Position = UDim2.new(1, -156, 0, 0)
+	hit.Size = UDim2.new(0, 86, 1, 0)
+
+	local track = Instance.new("Frame", hit)
+	track.BorderSizePixel = 0
+	track.BackgroundColor3 = Color3.fromRGB(70, 20, 45)
+	track.Position = UDim2.new(0, 8, 0.5, -3)
+	track.Size = UDim2.new(1, -16, 0, 6)
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame", track)
+	fill.BorderSizePixel = 0
+	fill.BackgroundColor3 = PINK
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("Frame", track)
+	knob.BorderSizePixel = 0
+	knob.BackgroundColor3 = WHITE
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Size = UDim2.new(0, 14, 0, 14)
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local function showSpeed()
+		local alpha = farmSpeed - 20
+		fill.Size = UDim2.new(alpha, 0, 1, 0)
+		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+		speedBox.Text = tostring(farmSpeed)
+	end
+	showSpeed()
+
+	local sliding = false
+	local function setFromX(x)
+		local alpha = (x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1)
+		farmSpeed = alpha >= 0.5 and 21 or 20
+		showSpeed()
+	end
+
+	local function isPress(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+
+	hit.InputBegan:Connect(function(input)
+		if isPress(input) then
+			sliding = true
+			MainContent.ScrollingEnabled = false
+			setFromX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			setFromX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if sliding and isPress(input) then
+			sliding = false
+			MainContent.ScrollingEnabled = true
+			saveSettings()
+		end
+	end)
+
+	-- Sağ logo paneli
+	local panel = MainFrame:FindFirstChild("LogoPanel")
+	if panel then
+		place(panel, 447, 100, 204, 232)
+		panel.BackgroundTransparency = 0.35
+		outline(panel)
+		local logo = panel:FindFirstChildOfClass("ImageLabel")
+		if logo then
+			place(logo, 6, 20, 192, 192)
+			logo.ScaleType = Enum.ScaleType.Fit
+		end
+		local credit = panel:FindFirstChildOfClass("TextLabel")
+		if credit and logo then
+			credit.Parent = MainFrame
+			place(credit, 447, 338, 204, 30)
+			credit.Text = "HEXY Script | MM2 👑"
+			credit.TextColor3 = WHITE
+		end
+	end
+
+	-- Alt bilgi şeridi
+	place(BottomBar, 147, 337, 292, 32)
+	BottomFix.Visible = false
+	outline(BottomBar, 0.6)
+	place(ProfileIcon, 4, 3, 26, 26)
+	place(NameLabel, 36, 2, 160, 14)
+	place(CoinLabel, 36, 16, 160, 14)
+	place(TimeLabel, 202, 9, 82, 14)
+	LangStatus.Visible = false
+end
+
+-- ============================================================
 -- SÜRE & WEBHOOK SAYAÇ DÖNGÜLERİ
 -- ============================================================
 task.spawn(function()
@@ -1642,7 +1853,7 @@ ToggleIcon.ZIndex = ToggleButton.ZIndex + 1
 isVisible = false
 MainFrame.Visible = false
 
-task.delay(2.2, function()
+task.delay(INTRO_TIME, function()
     if ToggleGui.Parent then
         isVisible = true
         MainFrame.Visible = true
