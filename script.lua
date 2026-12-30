@@ -349,7 +349,15 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 	if not char or not hrp or not hum or hum.Health <= 0 then return end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = {char}
+	-- Ignore every player model so another player's body is never mistaken
+	-- for the floor when choosing the underground position.
+	local ignoredCharacters = {char}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and player.Character then
+			table.insert(ignoredCharacters, player.Character)
+		end
+	end
+	params.FilterDescendantsInstances = ignoredCharacters
 	params.IgnoreWater = true
 	local hit = Workspace:Raycast(hrp.Position + Vector3.new(0, 5, 0), Vector3.new(0, -80, 0), params)
 	if not hit then return end
@@ -359,7 +367,7 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 	hum.JumpPower = 0
 	hum.PlatformStand = true
 	hum.Sit = false
-	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 2.5, hrp.Position.Z)
+	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 3.0, hrp.Position.Z)
 	local flatCFrame = CFrame.new(target) * CFrame.Angles(math.rad(90), 0, 0)
 	if (hrp.Position - target).Magnitude > 0.15 or math.abs(hrp.CFrame.LookVector.Y) > 0.1 then
 		hrp.CFrame = flatCFrame
