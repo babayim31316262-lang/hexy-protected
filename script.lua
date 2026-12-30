@@ -135,55 +135,6 @@ local webhookCooldown = 150
 local targetUserId = LocalPlayer.UserId
 local targetUserName = LocalPlayer.Name
 
--- ============================================================
--- YER ALTINDA YATAY KARAKTER POZİSYONU
--- ============================================================
-local function getHRP()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChild("HumanoidRootPart")
-end
-
-local function getHumanoid()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChildOfClass("Humanoid")
-end
-
-local UNDERGROUND_DEPTH = 15
-local LOBBY_UNDERGROUND_DEPTH = 35
-local COIN_UNDERGROUND_OFFSET = 10
-local WATER_CLEARANCE = 4
-local HORIZONTAL_TILT = math.rad(90)
-local lobbySurfacePosition = nil
-
-local function horizontalCFrame(position)
-	return CFrame.new(position) * CFrame.Angles(HORIZONTAL_TILT, 0, 0)
-end
-
-local function setCharacterHorizontal(root)
-	local hum = getHumanoid()
-	if hum then
-		hum.AutoRotate = false
-		hum.PlatformStand = true
-	end
-	if root then
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-		root.CFrame = horizontalCFrame(root.Position)
-	end
-end
-
-local function moveCharacterToLobbyUnderground()
-	local root = getHRP()
-	if not root or not root.Parent then return end
-	if not lobbySurfacePosition then
-		lobbySurfacePosition = root.Position
-	end
-	root.CFrame = horizontalCFrame(lobbySurfacePosition - Vector3.new(0, LOBBY_UNDERGROUND_DEPTH, 0))
-	setCharacterHorizontal(root)
-	root.Anchored = true
-end
-
-
 -- // Farm Değişkenleri
 local autoFarmEnabled = false
 local farming = false
@@ -206,28 +157,13 @@ task.spawn(function()
             local root = char and char:FindFirstChild("HumanoidRootPart")
             if root then
                 local pos = root.Position
-                if not lastLobbyPosition or ((pos - lastLobbyPosition).Magnitude < 20 and math.abs(pos.Y - lastLobbyPosition.Y) < 6) then
+                if not lastLobbyPosition or (pos - lastLobbyPosition).Magnitude < 20 then
                     lastLobbyPosition = pos
-                    lobbySurfacePosition = pos
                 end
             end
         end
     end
 end)
-
--- Script is often injected after the initial spawn; move that character under the lobby too.
-task.spawn(function()
-	local char = LocalPlayer.Character
-	if not char then return end
-	local root = char:WaitForChild("HumanoidRootPart", 10)
-	if root and not roundActive then
-		if not lobbySurfacePosition then lobbySurfacePosition = root.Position end
-		if not lastLobbyPosition then lastLobbyPosition = lobbySurfacePosition end
-		task.wait(0.25)
-		if LocalPlayer.Character == char and not roundActive then moveCharacterToLobbyUnderground() end
-	end
-end)
-
 local farmSpeed = 20
 local autoResetEnabled = false
 local resetting = false
@@ -356,6 +292,105 @@ task.spawn(function()
 		if autoSaveEnabled then saveSettings(false) end
 	end
 end)
+
+-- ============================================================
+-- KARAKTER STABİLİZASYON SİSTEMİ
+-- ============================================================
+local function getHRP()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local originalCollision = {}
+local function disableCharacterCollisions(char)
+	if not char then return end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			if originalCollision[part] == nil then
+				originalCollision[part] = part.CanCollide
+			end
+			part.CanCollide = false
+		end
+	end
+end
+
+local function restoreCharacterCollisions()
+	for part, oldValue in pairs(originalCollision) do
+		if part and part.Parent then
+			pcall(function() part.CanCollide = oldValue end)
+		end
+		originalCollision[part] = nil
+	end
+end
+
+-- Idle/lobby pose: stay only 2.5 studs below the actual floor and lie flat.
+-- Farming movement is excluded so the original coin-touch path remains unchanged.
+local undergroundConnection
+undergroundConnection = RunService.Heartbeat:Connect(function()
+	if getgenv()[sessionKey] ~= mySession then
+		undergroundConnection:Disconnect()
+		return
+	end
+	if farming or resetting then
+		restoreCharacterCollisions()
+		return
+	end
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hrp or not hum or hum.Health <= 0 then return end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {char}
+	params.IgnoreWater = true
+	local hit = Workspace:Raycast(hrp.Position + Vector3.new(0, 5, 0), Vector3.new(0, -80, 0), params)
+	if not hit then return end
+	disableCharacterCollisions(char)
+	hum.AutoRotate = false
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	hum.PlatformStand = true
+	hum.Sit = false
+	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 2.5, hrp.Position.Z)
+	local flatCFrame = CFrame.new(target) * CFrame.Angles(math.rad(90), 0, 0)
+	if (hrp.Position - target).Magnitude > 0.15 or math.abs(hrp.CFrame.LookVector.Y) > 0.1 then
+		hrp.CFrame = flatCFrame
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+end)
+
+local function zeroCharacterVelocity(hrp, char)
+	if hrp and hrp.Parent then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		pcall(function() hrp.Velocity = Vector3.zero end)
+		pcall(function() hrp.RotVelocity = Vector3.zero end)
+	end
+	if char then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+	end
+end
+
+local function unStabilizeCharacter()
+	local hum = getHumanoid()
+	if not hum then return end
+	hum.AutoRotate = true
+	hum.WalkSpeed = 16
+	hum.JumpPower = 50
+	hum.PlatformStand = false
+end
+
 
 -- ============================================================
 -- AUTO ANTI-FLING (automatic; no GUI toggle)
@@ -1030,6 +1065,7 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 			return
 		end
 		farming = roundActive and not isDead and not bag_full
+		if farming then unStabilizeCharacter() end
 	else
 		farming = false
 	end
@@ -1056,7 +1092,6 @@ createToggle(MainContent, "AntiAFK", L("antiAfk"), function(state)
 	end
 	saveSettings()
 end)
-
 
 local speedInputFrame, speedBox = createInput(MainContent, L("speed"), tostring(farmSpeed), function(val)
 	local num = tonumber(val)
@@ -1323,7 +1358,7 @@ do
 		if child:IsA("Frame") then table.insert(rows, child) end
 	end
 	-- Sıra: Oto Farm, Oto Reset, Anti-AFK, Hız
-	local order = {2, 3, 7, 4}
+	local order = {2, 3, 7, 8, 4}
 	for i, row in ipairs(rows) do
 		row.LayoutOrder = order[i] or 9
 		row.BackgroundColor3 = theme.bg
@@ -1685,9 +1720,6 @@ local CoinCollected = ReplicatedStorage.Remotes.Gameplay.CoinCollected
 
 local function beginRound()
 	if getgenv()[sessionKey] ~= mySession or roundActive then return end
-	-- Release the lobby hold so the server can move the character to the map spawn.
-	local lobbyRoot = getHRP()
-	if lobbyRoot then lobbyRoot.Anchored = false end
 	local baseline = lastLobbyPosition
 	local rootNow = getHRP()
 	if not baseline and rootNow then baseline = rootNow.Position end
@@ -1708,10 +1740,10 @@ local function beginRound()
 		while os.clock() < deadline do
 			if getgenv()[sessionKey] ~= mySession or thisRoundToken ~= safeMoveToken or not roundActive or isDead then return end
 			local root = getHRP()
-			if root and root.Parent and baseline and (root.Position - baseline).Magnitude >= (UNDERGROUND_DEPTH + 12) then
+			if root and root.Parent and baseline and (root.Position - baseline).Magnitude >= 12 then
 				task.wait(0.25) -- let the server finish the map spawn/teleport
 				root = getHRP()
-				if root and root.Parent and (root.Position - baseline).Magnitude >= (UNDERGROUND_DEPTH + 12) then
+				if root and root.Parent and (root.Position - baseline).Magnitude >= 12 then
 					spawnCFrame = root.CFrame
 					break
 				end
@@ -1727,16 +1759,16 @@ local function beginRound()
 			return
 		end
 
-		local undergroundSpawn = horizontalCFrame(spawnCFrame.Position - Vector3.new(0, UNDERGROUND_DEPTH, 0))
-		start_position = undergroundSpawn
+		start_position = spawnCFrame
 		local root = getHRP()
+		restoreCharacterCollisions()
 		if root then
 			root.Anchored = false
-			root.CFrame = undergroundSpawn
-			setCharacterHorizontal(root)
+			root.CFrame = spawnCFrame
 		end
 		if autoFarmEnabled then
 			farming = true
+			unStabilizeCharacter()
 		else
 			farming = false
 		end
@@ -1752,12 +1784,9 @@ RoundEnd.OnClientEvent:Connect(function()
 	roundActive = false
 	farming = false
 	local hrp = getHRP()
-	if hrp then
-		hrp.Anchored = false
-		task.defer(moveCharacterToLobbyUnderground)
-	end
+	if hrp then hrp.Anchored = false end
 	start_position = nil
-
+	restoreCharacterCollisions()
 end)
 
 LocalPlayer.CharacterAdded:Connect(function(newChar)
@@ -1774,35 +1803,25 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 			bag_full = false
 			local deadHRP = getHRP()
 			if deadHRP then deadHRP.Anchored = false end
-
+			restoreCharacterCollisions()
 		end)
 	end
-	-- Every fresh character is placed below the lobby or below the active map spawn.
-	if not roundActive then
-		task.delay(0.5, function()
-			if getgenv()[sessionKey] ~= mySession or roundActive or LocalPlayer.Character ~= newChar then return end
-			local root = getHRP()
-			if root then
-				if not lobbySurfacePosition then lobbySurfacePosition = root.Position end
-				if not lastLobbyPosition then lastLobbyPosition = lobbySurfacePosition end
-				moveCharacterToLobbyUnderground()
-			end
-		end)
-	end
+	-- CharacterAdded may happen during a round; use this character's own spawn, never a stale lobby/map CFrame.
 	if roundActive and start_position then
 		task.delay(0.4, function()
 			if getgenv()[sessionKey] ~= mySession or not roundActive or isDead then return end
 			local root = getHRP()
 			if not root then return end
-			local respawnPosition = root.Position
-			start_position = horizontalCFrame(respawnPosition - Vector3.new(0, UNDERGROUND_DEPTH, 0))
-			root.Anchored = false
-			root.CFrame = start_position
-			setCharacterHorizontal(root)
+			start_position = root.CFrame
 			if autoFarmEnabled then
+				root.Anchored = false
+				restoreCharacterCollisions()
 				farming = true
+				unStabilizeCharacter()
 			else
 				farming = false
+				root.Anchored = false
+				restoreCharacterCollisions()
 			end
 		end)
 	end
@@ -1819,7 +1838,7 @@ local function hookCurrentCharacterDeath()
 			bag_full = false
 			local deadHRP = getHRP()
 			if deadHRP then deadHRP.Anchored = false end
-
+			restoreCharacterCollisions()
 		end)
 	end
 end
@@ -1855,43 +1874,6 @@ CoinCollected.OnClientEvent:Connect(function(_, current, max)
 	end
 end)
 
-local function getSafeUndergroundCoinTarget(coin)
-	local desiredPosition = coin.Position - Vector3.new(0, COIN_UNDERGROUND_OFFSET, 0)
-	local character = LocalPlayer.Character
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = {character, coin}
-	params.IgnoreWater = false
-
-	-- Look downward from just above the coin. If water is encountered,
-	-- keep the character's root above its surface with extra clearance.
-	local result = workspace:Raycast(
-		coin.Position + Vector3.new(0, 0.25, 0),
-		Vector3.new(0, -(COIN_UNDERGROUND_OFFSET + 2), 0),
-		params
-	)
-
-	if result then
-		local hitIsWater = result.Material == Enum.Material.Water
-		if result.Instance and result.Instance:IsA("BasePart") then
-			local lowerName = string.lower(result.Instance.Name)
-			if string.find(lowerName, "water", 1, true) then
-				hitIsWater = true
-			end
-		end
-
-		if hitIsWater then
-			local safeY = result.Position.Y + WATER_CLEARANCE
-			if desiredPosition.Y < safeY then
-				desiredPosition = Vector3.new(desiredPosition.X, safeY, desiredPosition.Z)
-			end
-		end
-	end
-
-	return desiredPosition
-end
-
 local function tweenTo(hrp, targetPos)
 	if getgenv()[sessionKey] ~= mySession or not hrp or not hrp.Parent or bag_full or not roundActive or not start_position then return false end
 	
@@ -1904,7 +1886,7 @@ local function tweenTo(hrp, targetPos)
 	local duration = distance / farmSpeed
 	if duration < 0.03 then duration = 0.03 end
 	
-	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = horizontalCFrame(targetPos)})
+	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos) * CFrame.Angles(math.rad(90), 0, 0)})
 	tween:Play()
 	
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
@@ -1931,8 +1913,9 @@ task.spawn(function()
 			if hrp and hrp.Parent then
 				local coin, dist = get_nearest_coin()
 				if coin then
-					-- Stay well below the coin while avoiding any water volume beneath it.
-					local coinTarget = getSafeUndergroundCoinTarget(coin)
+					-- Aim a little farther below the coin center.
+					-- Keep the offset modest because too much separation can prevent touch registration.
+					local coinTarget = coin.Position - Vector3.new(0, 3.0, 0)
 					if tweenTo(hrp, coinTarget) then
 						if firetouchinterest then
 							pcall(function() firetouchinterest(hrp, coin, 0) end)
