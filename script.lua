@@ -183,6 +183,7 @@ local TOGGLE_ID = "rbxassetid://71738305884367" -- açma/kapama düğmesi
 local BACKGROUND_ID = LOGO_ID -- menü arka planı; farklı görsel için ID bağlantısını değiştir
 
 local SPLASH_ID = BANNER_ID                      -- açılış ekranı görseli (HEXY resmi)
+local INTRO_SIZE = 1                             -- yükleme ekranı boyutu (1.2 = daha büyük, 0.8 = daha küçük)
 local INTRO_TIME = 3                             -- açılış ekranı süresi (saniye)
 
 local theme = {
@@ -555,7 +556,7 @@ do
 
 	text(currentLang == "TR" and "Yükleniyor..." or "Loading...", 18, 196, 200, 13, Color3.fromRGB(245, 230, 238), Enum.Font.GothamBold, Enum.TextXAlignment.Left)
 	local percent = text("%0", 242, 196, 80, 13, PINK, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
-	text("HEXY Script | MM2", 0, 229, 340, 10, Color3.fromRGB(190, 150, 170), Enum.Font.Gotham, Enum.TextXAlignment.Center)
+	text("HEXY Script | MM2 • v4", 0, 229, 340, 10, Color3.fromRGB(190, 150, 170), Enum.Font.Gotham, Enum.TextXAlignment.Center)
 
 	local track = Instance.new("Frame", card)
 	track.Position = UDim2.new(0, 18, 0, 219)
@@ -582,7 +583,7 @@ do
 	local camera = Workspace.CurrentCamera
 	if camera then
 		local vp = camera.ViewportSize
-		local scale = math.min(1.35, vp.X * 0.72 / 340, vp.Y * 0.86 / 249) -- 1.35: en büyük boyut
+		local scale = math.min(2.4, vp.X * 0.7 / 340, vp.Y * 0.96 / 249) * INTRO_SIZE
 		Instance.new("UIScale", card).Scale = scale
 		Instance.new("UIScale", glow).Scale = scale
 	end
