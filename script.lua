@@ -73,7 +73,6 @@ local translations = {
 		autoReset = "Oto Reset (Çanta Dolunca)",
 		autoSave = "AutoSave - Ayarları Otomatik Kaydet",
 		antiAfk = "Anti-AFK",
-		noclip = "Noclip",
 		webhookPlaceholder = "Discord Webhook URL",
 		webhookTimer = "Webhook: ",
 		coin = "Coin: ",
@@ -103,7 +102,6 @@ local translations = {
 		autoReset = "Auto Reset (Bag Full)",
 		autoSave = "AutoSave - Save Settings Automatically",
 		antiAfk = "Anti-AFK",
-		noclip = "Noclip",
 		webhookPlaceholder = "Discord Webhook URL",
 		webhookTimer = "Webhook: ",
 		coin = "Coins: ",
@@ -137,6 +135,52 @@ local webhookCooldown = 150
 local targetUserId = LocalPlayer.UserId
 local targetUserName = LocalPlayer.Name
 
+-- ============================================================
+-- YER ALTINDA YATAY KARAKTER POZİSYONU
+-- ============================================================
+local function getHRP()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local UNDERGROUND_DEPTH = 15
+local HORIZONTAL_TILT = math.rad(90)
+local lobbySurfacePosition = nil
+
+local function horizontalCFrame(position)
+	return CFrame.new(position) * CFrame.Angles(HORIZONTAL_TILT, 0, 0)
+end
+
+local function setCharacterHorizontal(root)
+	local hum = getHumanoid()
+	if hum then
+		hum.AutoRotate = false
+		hum.PlatformStand = true
+	end
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		root.CFrame = horizontalCFrame(root.Position)
+	end
+end
+
+local function moveCharacterToLobbyUnderground()
+	local root = getHRP()
+	if not root or not root.Parent then return end
+	if not lobbySurfacePosition then
+		lobbySurfacePosition = root.Position
+	end
+	root.CFrame = horizontalCFrame(lobbySurfacePosition - Vector3.new(0, UNDERGROUND_DEPTH, 0))
+	setCharacterHorizontal(root)
+	root.Anchored = true
+end
+
+
 -- // Farm Değişkenleri
 local autoFarmEnabled = false
 local farming = false
@@ -159,19 +203,31 @@ task.spawn(function()
             local root = char and char:FindFirstChild("HumanoidRootPart")
             if root then
                 local pos = root.Position
-                if not lastLobbyPosition or (pos - lastLobbyPosition).Magnitude < 20 then
+                if not lastLobbyPosition or ((pos - lastLobbyPosition).Magnitude < 20 and math.abs(pos.Y - lastLobbyPosition.Y) < 6) then
                     lastLobbyPosition = pos
+                    lobbySurfacePosition = pos
                 end
             end
         end
     end
 end)
+
+-- Script is often injected after the initial spawn; move that character under the lobby too.
+task.spawn(function()
+	local char = LocalPlayer.Character
+	if not char then return end
+	local root = char:WaitForChild("HumanoidRootPart", 10)
+	if root and not roundActive then
+		if not lobbySurfacePosition then lobbySurfacePosition = root.Position end
+		if not lastLobbyPosition then lastLobbyPosition = lobbySurfacePosition end
+		task.wait(0.25)
+		if LocalPlayer.Character == char and not roundActive then moveCharacterToLobbyUnderground() end
+	end
+end)
+
 local farmSpeed = 20
 local autoResetEnabled = false
 local resetting = false
-local noclipEnabled = false
-local noclipConnection = nil
-local stabilizeConnection = nil
 local antiAfkConnection = nil
 local antiFlingConnection = nil
 
@@ -297,179 +353,6 @@ task.spawn(function()
 		if autoSaveEnabled then saveSettings(false) end
 	end
 end)
-
--- ============================================================
--- KARAKTER STABİLİZASYON SİSTEMİ
--- ============================================================
-local function getHRP()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChild("HumanoidRootPart")
-end
-
-local function getHumanoid()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChildOfClass("Humanoid")
-end
-
-local originalCollision = {}
-local function disableCharacterCollisions(char)
-	if not char then return end
-	for _, part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			if originalCollision[part] == nil then
-				originalCollision[part] = part.CanCollide
-			end
-			part.CanCollide = false
-		end
-	end
-end
-
-local function restoreCharacterCollisions()
-	for part, oldValue in pairs(originalCollision) do
-		if part and part.Parent then
-			pcall(function() part.CanCollide = oldValue end)
-		end
-		originalCollision[part] = nil
-	end
-end
-
-local function zeroCharacterVelocity(hrp, char)
-	if hrp and hrp.Parent then
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		pcall(function() hrp.Velocity = Vector3.zero end)
-		pcall(function() hrp.RotVelocity = Vector3.zero end)
-	end
-	if char then
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.AssemblyLinearVelocity = Vector3.zero
-				part.AssemblyAngularVelocity = Vector3.zero
-			end
-		end
-	end
-end
-
-local function stabilizeCharacter()
-	local char = LocalPlayer.Character
-	if not char then return end
-	local hrp = getHRP()
-	local hum = getHumanoid()
-	if not hrp or not hum then return end
-
-	
-	hrp.AssemblyLinearVelocity = Vector3.zero
-	hrp.AssemblyAngularVelocity = Vector3.zero
-	hrp.Velocity = Vector3.zero
-	hrp.RotVelocity = Vector3.zero
-	
-	for _, part in pairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			part.AssemblyLinearVelocity = Vector3.zero
-			part.AssemblyAngularVelocity = Vector3.zero
-			part.Velocity = Vector3.zero
-			part.RotVelocity = Vector3.zero
-		end
-	end
-	
-	hum.AutoRotate = false
-	hum.WalkSpeed = 0
-	hum.JumpPower = 0
-	hum.PlatformStand = true
-	hum.Sit = false
-	
-	local camera = Workspace.CurrentCamera
-	if camera and camera.CameraSubject ~= hum then
-		camera.CameraSubject = hum
-	end
-end
-
-local function unStabilizeCharacter()
-	local hum = getHumanoid()
-	if not hum then return end
-	hum.AutoRotate = true
-	hum.WalkSpeed = 16
-	hum.JumpPower = 50
-	hum.PlatformStand = false
-end
-
-local function startStabilization()
-	if stabilizeConnection then return end
-	stabilizeConnection = RunService.Heartbeat:Connect(function()
-		if getgenv()[sessionKey] ~= mySession then
-			stabilizeConnection:Disconnect()
-			stabilizeConnection = nil
-			return
-		end
-		if noclipEnabled and not (autoFarmEnabled and farming) then
-			stabilizeCharacter()
-		end
-	end)
-end
-
-local function stopStabilization()
-	if stabilizeConnection then
-		stabilizeConnection:Disconnect()
-		stabilizeConnection = nil
-	end
-	unStabilizeCharacter()
-end
-
--- Noclip sonrası respawn/ışınlanma bekletme ve kısa sabitleme.
-local postTeleportToken = 0
-local function schedulePostTeleportHold(expectedCharacter)
-	if not noclipEnabled then return end
-	postTeleportToken += 1
-	local token = postTeleportToken
-
-	task.spawn(function()
-		task.wait(5)
-		if getgenv()[sessionKey] ~= mySession or token ~= postTeleportToken or not noclipEnabled then return end
-		local char = LocalPlayer.Character
-		if not char or (expectedCharacter and char ~= expectedCharacter) then return end
-		local root = char:FindFirstChild("HumanoidRootPart")
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		if not root or not hum or hum.Health <= 0 then return end
-
-		local wasFarming = autoFarmEnabled and farming and roundActive and not bag_full
-		farming = false
-		zeroCharacterVelocity(root, char)
-		root.Anchored = true
-
-		task.wait(5)
-		if getgenv()[sessionKey] ~= mySession or token ~= postTeleportToken then
-			if root and root.Parent then root.Anchored = false end
-			return
-		end
-		if root and root.Parent then root.Anchored = false end
-
-		if wasFarming and noclipEnabled and autoFarmEnabled and roundActive and not isDead and not bag_full
-			and LocalPlayer.Character == char and hum.Parent and hum.Health > 0 then
-			farming = true
-			unStabilizeCharacter()
-		end
-	end)
-end
-
--- Büyük konum sıçramalarını algılar; normal farm tween hareketi bu eşiğe ulaşmaz.
-task.spawn(function()
-	local previousPosition = nil
-	while task.wait(0.15) do
-		if getgenv()[sessionKey] ~= mySession then break end
-		local char = LocalPlayer.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if root then
-			local position = root.Position
-			if noclipEnabled and previousPosition and (position - previousPosition).Magnitude >= 30 then
-				schedulePostTeleportHold(char)
-			end
-			previousPosition = position
-		else
-			previousPosition = nil
-		end
-	end
-end)
-
 
 -- ============================================================
 -- AUTO ANTI-FLING (automatic; no GUI toggle)
@@ -1140,20 +1023,12 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 		if not roundActive or not start_position then
 			-- Remember the toggle, but do not move until RoundStart has verified the real map spawn.
 			farming = false
-			if not noclipEnabled then
-				stopStabilization()
-			end
 			saveSettings()
 			return
 		end
 		farming = roundActive and not isDead and not bag_full
-		if farming then unStabilizeCharacter() end
-		if not noclipEnabled then stopStabilization() end
 	else
 		farming = false
-		if not noclipEnabled then
-			stopStabilization()
-		end
 	end
 end)
 
@@ -1179,31 +1054,6 @@ createToggle(MainContent, "AntiAFK", L("antiAfk"), function(state)
 	saveSettings()
 end)
 
-createToggle(MainContent, "Noclip", L("noclip"), function(state)
-	noclipEnabled = state
-	if state then
-		startStabilization()
-		noclipConnection = RunService.Stepped:Connect(function()
-			if getgenv()[sessionKey] ~= mySession then return end
-			local char = LocalPlayer.Character
-			if char then
-				for _, part in pairs(char:GetDescendants()) do
-					if part:IsA("BasePart") then
-						part.CanCollide = false
-					end
-				end
-			end
-		end)
-	else
-		if noclipConnection then
-			noclipConnection:Disconnect()
-			noclipConnection = nil
-		end
-		if not autoFarmEnabled then
-			stopStabilization()
-		end
-	end
-end)
 
 local speedInputFrame, speedBox = createInput(MainContent, L("speed"), tostring(farmSpeed), function(val)
 	local num = tonumber(val)
@@ -1469,8 +1319,8 @@ do
 	for _, child in ipairs(MainContent:GetChildren()) do
 		if child:IsA("Frame") then table.insert(rows, child) end
 	end
-	-- Sıra: Oto Farm, Oto Reset, Anti-AFK, Noclip, Hız
-	local order = {2, 3, 7, 8, 4}
+	-- Sıra: Oto Farm, Oto Reset, Anti-AFK, Hız
+	local order = {2, 3, 7, 4}
 	for i, row in ipairs(rows) do
 		row.LayoutOrder = order[i] or 9
 		row.BackgroundColor3 = theme.bg
@@ -1832,6 +1682,9 @@ local CoinCollected = ReplicatedStorage.Remotes.Gameplay.CoinCollected
 
 local function beginRound()
 	if getgenv()[sessionKey] ~= mySession or roundActive then return end
+	-- Release the lobby hold so the server can move the character to the map spawn.
+	local lobbyRoot = getHRP()
+	if lobbyRoot then lobbyRoot.Anchored = false end
 	local baseline = lastLobbyPosition
 	local rootNow = getHRP()
 	if not baseline and rootNow then baseline = rootNow.Position end
@@ -1852,10 +1705,10 @@ local function beginRound()
 		while os.clock() < deadline do
 			if getgenv()[sessionKey] ~= mySession or thisRoundToken ~= safeMoveToken or not roundActive or isDead then return end
 			local root = getHRP()
-			if root and root.Parent and baseline and (root.Position - baseline).Magnitude >= 12 then
+			if root and root.Parent and baseline and (root.Position - baseline).Magnitude >= (UNDERGROUND_DEPTH + 12) then
 				task.wait(0.25) -- let the server finish the map spawn/teleport
 				root = getHRP()
-				if root and root.Parent and (root.Position - baseline).Magnitude >= 12 then
+				if root and root.Parent and (root.Position - baseline).Magnitude >= (UNDERGROUND_DEPTH + 12) then
 					spawnCFrame = root.CFrame
 					break
 				end
@@ -1868,25 +1721,21 @@ local function beginRound()
 			-- Safe failure: don't send the character below an unverified (possibly lobby) position.
 			warn("HEXY: Round spawn was not verified; skipped round setup.")
 			farming = false
-			if not noclipEnabled then stopStabilization() end
 			return
 		end
 
-		start_position = spawnCFrame
-		schedulePostTeleportHold(LocalPlayer.Character)
+		local undergroundSpawn = horizontalCFrame(spawnCFrame.Position - Vector3.new(0, UNDERGROUND_DEPTH, 0))
+		start_position = undergroundSpawn
 		local root = getHRP()
-		restoreCharacterCollisions()
 		if root then
 			root.Anchored = false
-			root.CFrame = spawnCFrame
+			root.CFrame = undergroundSpawn
+			setCharacterHorizontal(root)
 		end
 		if autoFarmEnabled then
 			farming = true
-			unStabilizeCharacter()
-			if not noclipEnabled then stopStabilization() end
 		else
 			farming = false
-			if not noclipEnabled then stopStabilization() end
 		end
 	end)
 end
@@ -1900,10 +1749,12 @@ RoundEnd.OnClientEvent:Connect(function()
 	roundActive = false
 	farming = false
 	local hrp = getHRP()
-	if hrp then hrp.Anchored = false end
+	if hrp then
+		hrp.Anchored = false
+		task.defer(moveCharacterToLobbyUnderground)
+	end
 	start_position = nil
-	restoreCharacterCollisions()
-	if not noclipEnabled then stopStabilization() end
+
 end)
 
 LocalPlayer.CharacterAdded:Connect(function(newChar)
@@ -1913,7 +1764,6 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 	bag_full = false
 	local hum = newChar:WaitForChild("Humanoid", 5)
 	if hum then
-		schedulePostTeleportHold(newChar)
 		hum.Died:Connect(function()
 			safeMoveToken += 1
 			isDead = true
@@ -1921,28 +1771,35 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 			bag_full = false
 			local deadHRP = getHRP()
 			if deadHRP then deadHRP.Anchored = false end
-			restoreCharacterCollisions()
-			if not noclipEnabled then stopStabilization() end
+
 		end)
 	end
-	-- CharacterAdded may happen during a round; use this character's own spawn, never a stale lobby/map CFrame.
+	-- Every fresh character is placed below the lobby or below the active map spawn.
+	if not roundActive then
+		task.delay(0.5, function()
+			if getgenv()[sessionKey] ~= mySession or roundActive or LocalPlayer.Character ~= newChar then return end
+			local root = getHRP()
+			if root then
+				if not lobbySurfacePosition then lobbySurfacePosition = root.Position end
+				if not lastLobbyPosition then lastLobbyPosition = lobbySurfacePosition end
+				moveCharacterToLobbyUnderground()
+			end
+		end)
+	end
 	if roundActive and start_position then
 		task.delay(0.4, function()
 			if getgenv()[sessionKey] ~= mySession or not roundActive or isDead then return end
 			local root = getHRP()
 			if not root then return end
-			start_position = root.CFrame
+			local respawnPosition = root.Position
+			start_position = horizontalCFrame(respawnPosition - Vector3.new(0, UNDERGROUND_DEPTH, 0))
+			root.Anchored = false
+			root.CFrame = start_position
+			setCharacterHorizontal(root)
 			if autoFarmEnabled then
-				root.Anchored = false
-				restoreCharacterCollisions()
 				farming = true
-				unStabilizeCharacter()
-				if not noclipEnabled then stopStabilization() end
 			else
 				farming = false
-				root.Anchored = false
-				restoreCharacterCollisions()
-				if not noclipEnabled then stopStabilization() end
 			end
 		end)
 	end
@@ -1959,8 +1816,7 @@ local function hookCurrentCharacterDeath()
 			bag_full = false
 			local deadHRP = getHRP()
 			if deadHRP then deadHRP.Anchored = false end
-			restoreCharacterCollisions()
-			if not noclipEnabled then stopStabilization() end
+
 		end)
 	end
 end
@@ -2008,7 +1864,7 @@ local function tweenTo(hrp, targetPos)
 	local duration = distance / farmSpeed
 	if duration < 0.03 then duration = 0.03 end
 	
-	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos)})
+	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = horizontalCFrame(targetPos)})
 	tween:Play()
 	
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
