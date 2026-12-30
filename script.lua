@@ -415,6 +415,61 @@ local function stopStabilization()
 	unStabilizeCharacter()
 end
 
+-- Noclip sonrası respawn/ışınlanma bekletme ve kısa sabitleme.
+local postTeleportToken = 0
+local function schedulePostTeleportHold(expectedCharacter)
+	if not noclipEnabled then return end
+	postTeleportToken += 1
+	local token = postTeleportToken
+
+	task.spawn(function()
+		task.wait(5)
+		if getgenv()[sessionKey] ~= mySession or token ~= postTeleportToken or not noclipEnabled then return end
+		local char = LocalPlayer.Character
+		if not char or (expectedCharacter and char ~= expectedCharacter) then return end
+		local root = char:FindFirstChild("HumanoidRootPart")
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 then return end
+
+		local wasFarming = autoFarmEnabled and farming and roundActive and not bag_full
+		farming = false
+		zeroCharacterVelocity(root, char)
+		root.Anchored = true
+
+		task.wait(5)
+		if getgenv()[sessionKey] ~= mySession or token ~= postTeleportToken then
+			if root and root.Parent then root.Anchored = false end
+			return
+		end
+		if root and root.Parent then root.Anchored = false end
+
+		if wasFarming and noclipEnabled and autoFarmEnabled and roundActive and not isDead and not bag_full
+			and LocalPlayer.Character == char and hum.Parent and hum.Health > 0 then
+			farming = true
+			unStabilizeCharacter()
+		end
+	end)
+end
+
+-- Büyük konum sıçramalarını algılar; normal farm tween hareketi bu eşiğe ulaşmaz.
+task.spawn(function()
+	local previousPosition = nil
+	while task.wait(0.15) do
+		if getgenv()[sessionKey] ~= mySession then break end
+		local char = LocalPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root then
+			local position = root.Position
+			if noclipEnabled and previousPosition and (position - previousPosition).Magnitude >= 30 then
+				schedulePostTeleportHold(char)
+			end
+			previousPosition = position
+		else
+			previousPosition = nil
+		end
+	end
+end)
+
 
 -- ============================================================
 -- AUTO ANTI-FLING (automatic; no GUI toggle)
@@ -1711,6 +1766,18 @@ local function get_nearest_coin()
 	return closest, dist
 end
 
+-- Menüdeki logonun internet adresi (Discord rbxassetid gösteremez)
+local logoUrlCache = nil
+local function getLogoUrl()
+	if logoUrlCache then return logoUrlCache end
+	pcall(function()
+		local assetId = LOGO_ID:match("%d+")
+		local raw = game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. assetId .. "&size=420x420&format=Png")
+		logoUrlCache = HttpService:JSONDecode(raw).data[1].imageUrl
+	end)
+	return logoUrlCache
+end
+
 local function sendEnhancedWebhook()
 	if webhookURL == "" or not webhookURL:find("discord") then return end
 	local diff = os.difftime(os.time(), startTime)
@@ -1718,24 +1785,31 @@ local function sendEnhancedWebhook()
 	local m = math.floor((diff % 3600) / 60)
 	local s = diff % 60
 	local perHour = (diff > 0) and math.floor((totalCoins / (diff / 3600))) or 0
-	local characterImg = "https://www.roblox.com/avatar-thumbnail/image?userId="..targetUserId.."&width=420&height=420&format=png"
-	
+	local logoUrl = getLogoUrl()
+	local tr = currentLang == "TR"
+	local shownName = savedToggleStates.HideName and "********" or targetUserName
+
+	local embed = {
+		["title"] = "HEXY  •  MM2",
+		["description"] = tr and "> Çanta doldu, farm devam ediyor." or "> Bag full, still farming.",
+		["color"] = 16719500, -- menüdeki pembe
+		["fields"] = {
+			{["name"] = tr and "👤 Oyuncu" or "👤 Player", ["value"] = "`" .. shownName .. "`", ["inline"] = true},
+			{["name"] = "🪙 Coin", ["value"] = "`" .. totalCoins .. "`", ["inline"] = true},
+			{["name"] = "\u{200B}", ["value"] = "\u{200B}", ["inline"] = true},
+			{["name"] = tr and "⏳ Süre" or "⏳ Time", ["value"] = "`" .. string.format("%02d:%02d:%02d", h, m, s) .. "`", ["inline"] = true},
+			{["name"] = tr and "📈 Saatlik" or "📈 Per Hour", ["value"] = "`" .. perHour .. "`", ["inline"] = true},
+			{["name"] = "\u{200B}", ["value"] = "\u{200B}", ["inline"] = true}
+		},
+		["footer"] = {["text"] = "HEXY Script | MM2", ["icon_url"] = logoUrl},
+		["timestamp"] = os.date("!%Y-%m-%dT%H:%M:%SZ")
+	}
+	if logoUrl then embed["thumbnail"] = {["url"] = logoUrl} end -- sağ üstteki logo
+
 	local data = {
-		["username"] = "MM2 Farm Hub",
-		["avatar_url"] = characterImg,
-		["embeds"] = {{
-			["title"] = "🚀 MM2 Farm Raporu (HEXY Hub)",
-			["description"] = "**Durum / Status:** Farm Devam Ediyor / Running...",
-			["color"] = 14513407,
-			["thumbnail"] = {["url"] = characterImg},
-			["fields"] = {
-				{["name"] = "👤 Oyuncu / Player", ["value"] = "```" .. targetUserName .. "```", ["inline"] = true},
-				{["name"] = "⏳ Süre / Time", ["value"] = "```" .. string.format("%02d:%02d:%02d", h, m, s) .. "```", ["inline"] = true},
-				{["name"] = "🪙 Coin", ["value"] = "```" .. totalCoins .. "```", ["inline"] = true},
-				{["name"] = "📈 Hız / Speed", ["value"] = "```" .. perHour .. " / Saat-Hour```", ["inline"] = true}
-			},
-			["footer"] = { ["text"] = "MM2 Farm Hub - Auto Language Support", ["icon_url"] = characterImg }
-		}}
+		["username"] = "HEXY",
+		["avatar_url"] = logoUrl,
+		["embeds"] = {embed}
 	}
 	
 	local request = (syn and syn.request) or (http and http.request) or http_request or request
@@ -1799,6 +1873,7 @@ local function beginRound()
 		end
 
 		start_position = spawnCFrame
+		schedulePostTeleportHold(LocalPlayer.Character)
 		local root = getHRP()
 		restoreCharacterCollisions()
 		if root then
@@ -1838,6 +1913,7 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 	bag_full = false
 	local hum = newChar:WaitForChild("Humanoid", 5)
 	if hum then
+		schedulePostTeleportHold(newChar)
 		hum.Died:Connect(function()
 			safeMoveToken += 1
 			isDead = true
