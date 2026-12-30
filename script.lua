@@ -336,11 +336,14 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 		undergroundConnection:Disconnect()
 		return
 	end
+	local char = LocalPlayer.Character
 	if farming or resetting then
-		restoreCharacterCollisions()
+		-- Keep every body part non-collidable while moving/collecting coins.
+		-- This prevents physical pushing between players without changing
+		-- the original coin target or touch sequence.
+		if char then disableCharacterCollisions(char) end
 		return
 	end
-	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not hrp or not hum or hum.Health <= 0 then return end
