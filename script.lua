@@ -69,12 +69,10 @@ local translations = {
 		themeTab = "Tema",
 		autoFarm = "Oto Coin Farm",
 		speed = "Farm Hızı",
-		warning = "25+ = Atılma Riski",
+		warning = "Hız 20 üstü olursa sizi oyundan atabilir",
 		autoReset = "Oto Reset (Çanta Dolunca)",
 		autoSave = "AutoSave - Ayarları Otomatik Kaydet",
-		underground = "Yeraltı Modu",
 		antiAfk = "Anti-AFK",
-		noclip = "Noclip",
 		webhookPlaceholder = "Discord Webhook URL",
 		webhookTimer = "Webhook: ",
 		coin = "Coin: ",
@@ -100,12 +98,10 @@ local translations = {
 		themeTab = "Theme",
 		autoFarm = "Auto Coin Farm",
 		speed = "Farm Speed",
-		warning = "25+ = Kick Risk",
+		warning = "Speed above 20 may get you kicked",
 		autoReset = "Auto Reset (Bag Full)",
 		autoSave = "AutoSave - Save Settings Automatically",
-		underground = "Underground Mode",
 		antiAfk = "Anti-AFK",
-		noclip = "Noclip",
 		webhookPlaceholder = "Discord Webhook URL",
 		webhookTimer = "Webhook: ",
 		coin = "Coins: ",
@@ -145,20 +141,19 @@ local farming = false
 local bag_full = false
 local isDead = false
 local roundActive = false
-local safeUndergroundActive = false
-local safeUndergroundTarget = nil
 local safeMoveToken = 0
 local lastLobbyPosition = nil
 local autoSaveEnabled = true
 local savedToggleStates = {}
 local start_position
+local activeFarmTween = nil
 
 -- Remember the lobby position, but ignore large teleports so that the map spawn
 -- cannot accidentally be mistaken for the lobby (or vice versa).
 task.spawn(function()
     while task.wait(0.1) do
         if getgenv()[sessionKey] ~= mySession then break end
-        if not roundActive and not safeUndergroundActive then
+        if not roundActive then
             local char = LocalPlayer.Character
             local root = char and char:FindFirstChild("HumanoidRootPart")
             if root then
@@ -173,30 +168,36 @@ end)
 local farmSpeed = 20
 local autoResetEnabled = false
 local resetting = false
-local undergroundMode = false
-local noclipEnabled = false
-local noclipConnection = nil
-local stabilizeConnection = nil
 local antiAfkConnection = nil
 local antiFlingConnection = nil
+local antiFlingEnabled = true
 
 -- // Tema Değişkenleri
+-- // Görseller: PNG'leri Roblox'a yükleyip ID'leri buraya yaz. Boş kalırsa yazı gösterilir.
+local BANNER_ID = "rbxassetid://76396890463650" -- HEXY başlık
+local LOGO_ID = "rbxassetid://71738305884367"   -- ana görsel (sağ panel)
+local TOGGLE_ID = "rbxassetid://71738305884367" -- açma/kapama düğmesi
+local BACKGROUND_ID = LOGO_ID -- menü arka planı; farklı görsel için ID bağlantısını değiştir
+
+local SPLASH_ID = BANNER_ID                      -- açılış ekranı görseli (HEXY resmi)
+local INTRO_SIZE = 1                             -- yükleme ekranı boyutu (1.2 = daha büyük, 0.8 = daha küçük)
+local MENU_SIZE = 1.0                            -- menü boyutu (1 = büyük, 0.7 = küçük)
+local INTRO_TIME = 3                             -- açılış ekranı süresi (saniye)
+
 local theme = {
-	bg = Color3.fromRGB(12, 12, 16),
-	bgLight = Color3.fromRGB(18, 18, 22),
-	bgLighter = Color3.fromRGB(22, 22, 28),
-	border = Color3.fromRGB(45, 45, 55),
-	accent = Color3.fromRGB(70, 200, 100),
-	text = Color3.fromRGB(220, 220, 225),
-	textDim = Color3.fromRGB(150, 150, 160),
-	transparency = 0.25
+	bg = Color3.fromRGB(14, 4, 10),
+	bgLight = Color3.fromRGB(28, 6, 18),
+	bgLighter = Color3.fromRGB(36, 10, 24),
+	border = Color3.fromRGB(150, 25, 90),
+	accent = Color3.fromRGB(255, 30, 140),
+	text = Color3.fromRGB(245, 230, 238),
+	textDim = Color3.fromRGB(190, 150, 170),
+	transparency = 0.05
 }
 
 local themeElements = {}
 
 -- // AutoSave: bütün Roblox hesaplarında aynı ayar dosyası kullanılır.
--- Böylece bir hesapta kaydedilen ayarlar, aynı executor dosya alanını kullanan
--- diğer Roblox pencerelerinde de script ilk açıldığında yüklenebilir.
 local CONFIG_FILE = "HEXY_MM2_Farm_Settings.json"
 local SETTINGS_CACHE_KEY = "HEXYMM2FarmSettings_Shared"
 
@@ -208,17 +209,9 @@ local function colorToArray(color)
 	}
 end
 
-local function arrayToColor(value, fallback)
-	if type(value) == "table" then
-		local r, g, b = tonumber(value[1]), tonumber(value[2]), tonumber(value[3])
-		if r and g and b then
-			return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
-		end
-	end
-	return fallback
-end
-
 local function loadSettings()
+savedToggleStates.AntiFling = savedToggleStates.AntiFling ~= false
+antiFlingEnabled = savedToggleStates.AntiFling
 	local data = nil
 	if type(readfile) == "function" then
 		local ok, raw = pcall(function()
@@ -231,7 +224,6 @@ local function loadSettings()
 			if decoded and type(parsed) == "table" then data = parsed end
 		end
 	end
-	-- Same-session fallback when an executor does not provide readfile/writefile.
 	if not data then
 		pcall(function()
 			local cached = getgenv()[SETTINGS_CACHE_KEY]
@@ -251,28 +243,21 @@ local function loadSettings()
 		end
 	end
 	autoSaveEnabled = data.autoSaveEnabled ~= false
+	MENU_SIZE = math.clamp(tonumber(data.menuScale) or MENU_SIZE, 0.6, 1.5)
 	savedToggleStates.AutoSave = autoSaveEnabled
-	farmSpeed = math.clamp(tonumber(data.farmSpeed) or farmSpeed, 1, 50)
+	farmSpeed = (tonumber(data.farmSpeed) or farmSpeed) >= 21 and 21 or 20
 	autoFarmEnabled = savedToggleStates.AutoFarm == true
-	undergroundMode = savedToggleStates.Underground == true
 	autoResetEnabled = savedToggleStates.AutoReset == true
-	if type(data.theme) == "table" then
-		theme.bg = arrayToColor(data.theme.bg, theme.bg)
-		theme.bgLight = arrayToColor(data.theme.bgLight, theme.bgLight)
-		theme.bgLighter = arrayToColor(data.theme.bgLighter, theme.bgLighter)
-		theme.border = arrayToColor(data.theme.border, theme.border)
-		theme.accent = arrayToColor(data.theme.accent, theme.accent)
-		theme.transparency = math.clamp(tonumber(data.theme.transparency) or theme.transparency, 0, 1)
-	end
 end
 
 local function saveSettings(force)
 	if not force and not autoSaveEnabled then return false end
 	local data = {
-		version = 1,
+		version = 2,
 		autoSaveEnabled = autoSaveEnabled,
 		toggles = savedToggleStates,
 		farmSpeed = farmSpeed,
+		menuScale = MENU_SIZE,
 		theme = {
 			bg = colorToArray(theme.bg),
 			bgLight = colorToArray(theme.bgLight),
@@ -282,7 +267,6 @@ local function saveSettings(force)
 			transparency = theme.transparency
 		}
 	}
-	-- Cache in the executor environment as a fallback, then persist to disk when supported.
 	pcall(function() getgenv()[SETTINGS_CACHE_KEY] = data end)
 	if type(writefile) ~= "function" then return false end
 	local ok = pcall(function()
@@ -313,6 +297,38 @@ local function getHumanoid()
 end
 
 local originalCollision = {}
+local originalHumanoidMovement = setmetatable({}, {__mode = "k"})
+
+local function rememberHumanoidMovement(hum)
+    if not hum or originalHumanoidMovement[hum] then return end
+    originalHumanoidMovement[hum] = {
+        WalkSpeed = hum.WalkSpeed,
+        JumpPower = hum.JumpPower,
+        JumpHeight = hum.JumpHeight,
+        AutoRotate = hum.AutoRotate,
+        UseJumpPower = hum.UseJumpPower
+    }
+end
+
+local function restoreHumanoidMovement(hum)
+    if not hum then return end
+    local saved = originalHumanoidMovement[hum]
+    hum.PlatformStand = false
+    hum.Sit = false
+    if saved then
+        hum.WalkSpeed = saved.WalkSpeed
+        hum.UseJumpPower = saved.UseJumpPower
+        hum.JumpPower = saved.JumpPower
+        hum.JumpHeight = saved.JumpHeight
+        hum.AutoRotate = saved.AutoRotate
+        originalHumanoidMovement[hum] = nil
+    else
+        if hum.WalkSpeed == 0 then hum.WalkSpeed = 16 end
+        if hum.JumpPower == 0 then hum.JumpPower = 50 end
+        hum.AutoRotate = true
+    end
+end
+
 local function disableCharacterCollisions(char)
 	if not char then return end
 	for _, part in ipairs(char:GetDescendants()) do
@@ -334,111 +350,134 @@ local function restoreCharacterCollisions()
 	end
 end
 
-local function zeroCharacterVelocity(hrp, char)
-	if hrp and hrp.Parent then
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		pcall(function() hrp.Velocity = Vector3.zero end)
-		pcall(function() hrp.RotVelocity = Vector3.zero end)
-	end
-	if char then
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.AssemblyLinearVelocity = Vector3.zero
-				part.AssemblyAngularVelocity = Vector3.zero
-			end
-		end
-	end
+-- Farm kapatıldığında karakteri haritanın yüzeyine geri çıkar.
+local function restoreFarmCharacterPosition()
+    if activeFarmTween then
+        pcall(function() activeFarmTween:Cancel() end)
+        activeFarmTween = nil
+    end
+
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root then
+        restoreCharacterCollisions()
+        if hum then restoreHumanoidMovement(hum) end
+        return
+    end
+
+    root.Anchored = false
+    restoreCharacterCollisions()
+    if hum then restoreHumanoidMovement(hum) end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local excluded = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then table.insert(excluded, player.Character) end
+    end
+    params.FilterDescendantsInstances = excluded
+    params.IgnoreWater = true
+
+    local origin = root.Position + Vector3.new(0, 120, 0)
+    local hit = Workspace:Raycast(origin, Vector3.new(0, -400, 0), params)
+    if hit then
+        local target = Vector3.new(root.Position.X, hit.Position.Y + 3, root.Position.Z)
+        local look = root.CFrame.LookVector
+        local flatLook = Vector3.new(look.X, 0, look.Z)
+        if flatLook.Magnitude < 0.01 then flatLook = Vector3.new(0, 0, -1) end
+        root.CFrame = CFrame.lookAt(target, target + flatLook.Unit)
+    elseif start_position then
+        root.CFrame = start_position
+    end
+
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    root.Anchored = false
 end
 
-local function stabilizeCharacter()
-	local char = LocalPlayer.Character
-	if not char then return end
-	local hrp = getHRP()
-	local hum = getHumanoid()
-	if not hrp or not hum then return end
-
-	-- While round start is settling, do not freeze the character before the server finishes spawning it.
-	if safeUndergroundActive then
-		if not safeUndergroundTarget then return end
-		-- Once the target is ready, hold position below the recorded spawn.
-		disableCharacterCollisions(char)
-		hrp.Anchored = true
-		hrp.CFrame = safeUndergroundTarget
-		zeroCharacterVelocity(hrp, char)
-		hum.AutoRotate = false
-		hum.WalkSpeed = 0
-		hum.JumpPower = 0
-		hum.PlatformStand = true
-		hum.Sit = false
-		local camera = Workspace.CurrentCamera
-		if camera and camera.CameraSubject ~= hum then camera.CameraSubject = hum end
+local undergroundConnection
+undergroundConnection = RunService.Heartbeat:Connect(function()
+	if getgenv()[sessionKey] ~= mySession then
+		undergroundConnection:Disconnect()
 		return
 	end
-	
-	hrp.AssemblyLinearVelocity = Vector3.zero
-	hrp.AssemblyAngularVelocity = Vector3.zero
-	hrp.Velocity = Vector3.zero
-	hrp.RotVelocity = Vector3.zero
-	
-	for _, part in pairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			part.AssemblyLinearVelocity = Vector3.zero
-			part.AssemblyAngularVelocity = Vector3.zero
-			part.Velocity = Vector3.zero
-			part.RotVelocity = Vector3.zero
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hrp or not hum or hum.Health <= 0 then return end
+
+	-- Auto Farm kapalıyken veya round sırasında farm aktif değilken karakteri serbest bırak.
+	-- Coin toplama sırasında (farming=true) mevcut çarpışma/tween davranışı korunur.
+	if farming or resetting then
+		if hrp then hrp.Anchored = false end
+		disableCharacterCollisions(char)
+		return
+	end
+	if not autoFarmEnabled or roundActive then
+		if hrp then hrp.Anchored = false end
+		restoreCharacterCollisions()
+		restoreHumanoidMovement(hum)
+		return
+	end
+
+	rememberHumanoidMovement(hum)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignoredCharacters = {char}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and player.Character then
+			table.insert(ignoredCharacters, player.Character)
 		end
 	end
-	
+	params.FilterDescendantsInstances = ignoredCharacters
+	params.IgnoreWater = true
+	local hit = Workspace:Raycast(hrp.Position + Vector3.new(0, 5, 0), Vector3.new(0, -80, 0), params)
+	if not hit then
+		restoreCharacterCollisions()
+		restoreHumanoidMovement(hum)
+		hrp.Anchored = false
+		return
+	end
+	rememberHumanoidMovement(hum)
+	disableCharacterCollisions(char)
 	hum.AutoRotate = false
 	hum.WalkSpeed = 0
 	hum.JumpPower = 0
 	hum.PlatformStand = true
 	hum.Sit = false
-	
-	local camera = Workspace.CurrentCamera
-	if camera and camera.CameraSubject ~= hum then
-		camera.CameraSubject = hum
-	end
-end
+	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 3.5, hrp.Position.Z)
+	local flatCFrame = CFrame.new(target) * CFrame.Angles(math.rad(90), 0, 0)
+	hrp.CFrame = flatCFrame
+	hrp.Anchored = true
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+end)
 
 local function unStabilizeCharacter()
 	local hum = getHumanoid()
 	if not hum then return end
-	hum.AutoRotate = true
-	hum.WalkSpeed = 16
-	hum.JumpPower = 50
-	hum.PlatformStand = false
+	restoreHumanoidMovement(hum)
 end
 
-local function startStabilization()
-	if stabilizeConnection then return end
-	stabilizeConnection = RunService.Heartbeat:Connect(function()
-		if getgenv()[sessionKey] ~= mySession then
-			stabilizeConnection:Disconnect()
-			stabilizeConnection = nil
-			return
-		end
-		if safeUndergroundActive or (noclipEnabled and not (autoFarmEnabled and farming)) then
-			stabilizeCharacter()
-		end
-	end)
-end
-
-local function stopStabilization()
-	if stabilizeConnection then
-		stabilizeConnection:Disconnect()
-		stabilizeConnection = nil
+local function prepareFarmCharacter()
+	local hum = getHumanoid()
+	if not hum then return end
+	rememberHumanoidMovement(hum)
+	hum.AutoRotate = false
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	hum.PlatformStand = true
+	hum.Sit = false
+	local root = getHRP()
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
 	end
-	unStabilizeCharacter()
 end
-
 
 -- ============================================================
--- AUTO ANTI-FLING (automatic; no GUI toggle)
--- Conservative velocity guard designed not to interfere with farm tweens.
--- It only reacts to extreme, abnormal physics velocities and never anchors
--- or teleports the character, so normal coin movement remains untouched.
+-- AUTO ANTI-FLING
 -- ============================================================
 local ANTI_FLING_LINEAR_LIMIT = 100
 local ANTI_FLING_ANGULAR_LIMIT = 125
@@ -464,21 +503,16 @@ local function startAutoAntiFling()
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if not root or not hum or hum.Health <= 0 or root.Anchored then return end
-		if safeUndergroundActive then return end
 
 		local linear = root.AssemblyLinearVelocity
 		local angular = root.AssemblyAngularVelocity
 		if linear.Magnitude > ANTI_FLING_LINEAR_LIMIT or angular.Magnitude > ANTI_FLING_ANGULAR_LIMIT then
-			-- Cancel only the abnormal physics impulse. Do not set CFrame/Anchored,
-			-- which could fight tweenTo() while AutoFarm is collecting coins.
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
 				root.AssemblyAngularVelocity = Vector3.zero
 				root.Velocity = Vector3.zero
 				root.RotVelocity = Vector3.zero
 			end)
-			-- Clear only other body parts whose physics values also exceed the
-			-- fling thresholds; normal movement stays unchanged.
 			for _, part in ipairs(char:GetDescendants()) do
 				if part:IsA("BasePart") and not part.Anchored then
 					pcall(function()
@@ -495,83 +529,154 @@ local function startAutoAntiFling()
 	end)
 end
 
--- Starts automatically as soon as the script loads; no button or toggle required.
-startAutoAntiFling()
+if antiFlingEnabled then startAutoAntiFling() end
+
+local function stopAutoAntiFling()
+    if antiFlingConnection then
+        antiFlingConnection:Disconnect()
+        antiFlingConnection = nil
+    end
+end
 
 -- ============================================================
--- AÇILIŞ ANİMASYONU — TÜM EKRANI KAPSAR
+-- YÜKLEME EKRANI
 -- ============================================================
-local IntroGui = Instance.new("ScreenGui")
-IntroGui.Name = "HexyIntroGui"
-IntroGui.ResetOnSpawn = false
-IntroGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
-IntroGui.DisplayOrder = 999999
-IntroGui.IgnoreGuiInset = true
-IntroGui.Parent = CoreGui
+do
+	local PINK = Color3.fromRGB(255, 30, 140)
+	local DARK = Color3.fromRGB(16, 3, 11)
 
-local IntroFrame = Instance.new("Frame")
-IntroFrame.Name = "Intro"
-IntroFrame.Parent = IntroGui
-IntroFrame.BackgroundColor3 = Color3.fromRGB(5, 5, 8)
-IntroFrame.Size = UDim2.new(1, 0, 1, 0)
-IntroFrame.BorderSizePixel = 0
-IntroFrame.ZIndex = 100
+	local IntroGui = Instance.new("ScreenGui")
+	IntroGui.Name = "HexyIntroGui"
+	IntroGui.ResetOnSpawn = false
+	IntroGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	IntroGui.DisplayOrder = 999999
+	IntroGui.IgnoreGuiInset = true
+	IntroGui.Parent = CoreGui
 
-local IntroText = Instance.new("TextLabel", IntroFrame)
-IntroText.Size = UDim2.new(1, 0, 1, 0)
-IntroText.BackgroundTransparency = 1
-IntroText.Font = Enum.Font.GothamBlack
-IntroText.Text = "HEXY"
-IntroText.TextColor3 = Color3.fromRGB(255, 255, 255)
-IntroText.TextSize = 72
-IntroText.TextTransparency = 1
-IntroText.ZIndex = 101
+	local dim = Instance.new("Frame", IntroGui)
+	dim.Size = UDim2.new(1, 0, 1, 0)
+	dim.BackgroundColor3 = Color3.fromRGB(8, 0, 5)
+	dim.BackgroundTransparency = 1
+	dim.BorderSizePixel = 0
 
-local IntroGlow = Instance.new("TextLabel", IntroFrame)
-IntroGlow.Size = UDim2.new(1, 0, 1, 0)
-IntroGlow.BackgroundTransparency = 1
-IntroGlow.Font = Enum.Font.GothamBlack
-IntroGlow.Text = "HEXY"
-IntroGlow.TextColor3 = Color3.fromRGB(70, 200, 100)
-IntroGlow.TextSize = 72
-IntroGlow.TextTransparency = 1
-IntroGlow.ZIndex = 100
-IntroGlow.Position = UDim2.new(0, 0, 0, 2)
+	local function corner(obj, radius)
+		Instance.new("UICorner", obj).CornerRadius = radius or UDim.new(0, 14)
+	end
 
-local IntroSub = Instance.new("TextLabel", IntroFrame)
-IntroSub.Size = UDim2.new(1, 0, 0, 20)
-IntroSub.Position = UDim2.new(0, 0, 0.55, 0)
-IntroSub.BackgroundTransparency = 1
-IntroSub.Font = Enum.Font.Gotham
-IntroSub.Text = "MM2 FARM HUB"
-IntroSub.TextColor3 = Color3.fromRGB(150, 150, 160)
-IntroSub.TextSize = 14
-IntroSub.TextTransparency = 1
-IntroSub.ZIndex = 101
+	local glow = Instance.new("Frame", dim)
+	glow.AnchorPoint = Vector2.new(0.5, 0.5)
+	glow.Position = UDim2.new(0.5, 0, 0.5, 0)
+	glow.Size = UDim2.new(0, 340, 0, 249)
+	glow.BackgroundTransparency = 1
+	corner(glow)
+	local glowStroke = Instance.new("UIStroke", glow)
+	glowStroke.Color = PINK
+	glowStroke.Thickness = 7
+	glowStroke.Transparency = 1
 
-local IntroBar = Instance.new("Frame", IntroFrame)
-IntroBar.Size = UDim2.new(0, 0, 0, 2)
-IntroBar.Position = UDim2.new(0.5, 0, 0.62, 0)
-IntroBar.AnchorPoint = Vector2.new(0.5, 0)
-IntroBar.BackgroundColor3 = Color3.fromRGB(70, 200, 100)
-IntroBar.BorderSizePixel = 0
-IntroBar.ZIndex = 101
+	local card = Instance.new("CanvasGroup", dim)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.new(0.5, 0, 0.5, 0)
+	card.Size = UDim2.new(0, 340, 0, 249)
+	card.BackgroundColor3 = DARK
+	card.BorderSizePixel = 0
+	card.GroupTransparency = 1
+	corner(card)
+	local stroke = Instance.new("UIStroke", card)
+	stroke.Color = PINK
+	stroke.Thickness = 2
+	stroke.Transparency = 1
 
-task.spawn(function()
-	TweenService:Create(IntroText, TweenInfo.new(0.8), {TextTransparency = 0}):Play()
-	TweenService:Create(IntroGlow, TweenInfo.new(0.8), {TextTransparency = 0.6}):Play()
-	TweenService:Create(IntroSub, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.3), {TextTransparency = 0}):Play()
-	task.wait(0.5)
-	TweenService:Create(IntroBar, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(0, 200, 0, 2)}):Play()
-	task.wait(1.8)
-	TweenService:Create(IntroText, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
-	TweenService:Create(IntroGlow, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
-	TweenService:Create(IntroSub, TweenInfo.new(0.6), {TextTransparency = 1}):Play()
-	TweenService:Create(IntroBar, TweenInfo.new(0.6), {BackgroundTransparency = 1}):Play()
-	TweenService:Create(IntroFrame, TweenInfo.new(0.8), {BackgroundTransparency = 1}):Play()
-	task.wait(1)
-	IntroGui:Destroy()
-end)
+	local image = Instance.new("ImageLabel", card)
+	image.BackgroundTransparency = 1
+	image.Size = UDim2.new(1, 0, 0, 191)
+	image.ScaleType = Enum.ScaleType.Crop
+	image.Image = SPLASH_ID
+
+	local fade = Instance.new("Frame", card)
+	fade.Position = UDim2.new(0, 0, 0, 161)
+	fade.Size = UDim2.new(1, 0, 0, 30)
+	fade.BackgroundColor3 = DARK
+	fade.BorderSizePixel = 0
+	local gradient = Instance.new("UIGradient", fade)
+	gradient.Rotation = 90
+	gradient.Transparency = NumberSequence.new(1, 0)
+
+	local function text(value, x, y, w, size, color, font, align)
+		local t = Instance.new("TextLabel", card)
+		t.BackgroundTransparency = 1
+		t.Position = UDim2.new(0, x, 0, y)
+		t.Size = UDim2.new(0, w, 0, 16)
+		t.Font = font
+		t.Text = value
+		t.TextSize = size
+		t.TextColor3 = color
+		t.TextXAlignment = align
+		return t
+	end
+
+	text(currentLang == "TR" and "Yükleniyor..." or "Loading...", 18, 196, 200, 13, Color3.fromRGB(245, 230, 238), Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+	local percent = text("%0", 242, 196, 80, 13, PINK, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+	text("HEXY Script | MM2", 0, 229, 340, 10, Color3.fromRGB(190, 150, 170), Enum.Font.Gotham, Enum.TextXAlignment.Center)
+
+	local track = Instance.new("Frame", card)
+	track.Position = UDim2.new(0, 18, 0, 219)
+	track.Size = UDim2.new(1, -36, 0, 7)
+	track.BackgroundColor3 = Color3.fromRGB(60, 14, 38)
+	track.BorderSizePixel = 0
+	corner(track, UDim.new(1, 0))
+
+	local fill = Instance.new("Frame", track)
+	fill.Size = UDim2.new(0, 0, 1, 0)
+	fill.BackgroundColor3 = PINK
+	fill.BorderSizePixel = 0
+	corner(fill, UDim.new(1, 0))
+
+	local knob = Instance.new("Frame", track)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.new(0, 0, 0.5, 0)
+	knob.Size = UDim2.new(0, 11, 0, 11)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 215, 235)
+	knob.BorderSizePixel = 0
+	corner(knob, UDim.new(1, 0))
+
+	local camera = Workspace.CurrentCamera
+	if camera then
+		local vp = camera.ViewportSize
+		local scale = math.min(1.5, vp.X * 0.6 / 340, vp.Y * 0.8 / 249) * INTRO_SIZE
+		Instance.new("UIScale", card).Scale = scale
+		Instance.new("UIScale", glow).Scale = scale
+	end
+
+	pcall(function()
+		game:GetService("ContentProvider"):PreloadAsync({image})
+	end)
+
+	task.spawn(function()
+		local info = TweenInfo.new(0.4)
+		TweenService:Create(dim, info, {BackgroundTransparency = 0.4}):Play()
+		TweenService:Create(card, info, {GroupTransparency = 0}):Play()
+		TweenService:Create(stroke, info, {Transparency = 0}):Play()
+		TweenService:Create(glowStroke, info, {Transparency = 0.75}):Play()
+
+		local started = os.clock()
+		local progress = 0
+		while progress < 1 do
+			progress = math.min((os.clock() - started) / INTRO_TIME, 1)
+			fill.Size = UDim2.new(progress, 0, 1, 0)
+			knob.Position = UDim2.new(progress, 0, 0.5, 0)
+			percent.Text = "%" .. math.floor(progress * 100)
+			task.wait()
+		end
+
+		TweenService:Create(dim, info, {BackgroundTransparency = 1}):Play()
+		TweenService:Create(card, info, {GroupTransparency = 1}):Play()
+		TweenService:Create(stroke, info, {Transparency = 1}):Play()
+		TweenService:Create(glowStroke, info, {Transparency = 1}):Play()
+		task.wait(0.5)
+		IntroGui:Destroy()
+	end)
+end
 
 -- ============================================================
 -- ANA ARAYÜZ
@@ -582,7 +687,9 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = CoreGui
 
-local isVisible = false -- shared visibility state for click-only menu controls
+local isVisible = false
+local setMenuVisible
+local menuAnimationsEnabled = true
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
@@ -590,32 +697,11 @@ MainFrame.Parent = ScreenGui
 MainFrame.BackgroundColor3 = theme.bg
 MainFrame.BackgroundTransparency = theme.transparency
 MainFrame.BorderSizePixel = 0
-MainFrame.Size = UDim2.new(0, 520, 0, 340)
+MainFrame.Size = UDim2.new(0, 660, 0, 374)
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 MainFrame.ClipsDescendants = true
 MainFrame.Visible = false
-
--- HEXY arka plan görseli: mevcut arayüz mantığına dokunmadan yalnızca görsel katmanı ekler.
-local MainBackground = Instance.new("ImageLabel")
-MainBackground.Name = "HEXYBackgroundImage"
-MainBackground.Parent = MainFrame
-MainBackground.BackgroundTransparency = 1
-MainBackground.BorderSizePixel = 0
-MainBackground.Size = UDim2.new(1, 0, 1, 0)
-MainBackground.Position = UDim2.new(0, 0, 0, 0)
-MainBackground.Image = "rbxassetid://106455744801343"
-MainBackground.ImageTransparency = 0.12
-MainBackground.ScaleType = Enum.ScaleType.Fit
-MainBackground.ZIndex = MainFrame.ZIndex
-MainBackground.Active = false
-
-task.delay(2.2, function()
-	MainFrame.Visible = true
-	TweenService:Create(MainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = UDim2.new(0, 520, 0, 340)
-	}):Play()
-end)
 
 Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
 
@@ -625,10 +711,9 @@ MainStroke.Thickness = 1.2
 MainStroke.Transparency = 0.3
 table.insert(themeElements, {obj = MainStroke, prop = "Color", key = "border"})
 
--- Üst Bar
 local TopBar = Instance.new("Frame", MainFrame)
 TopBar.Name = "TopBar"
-TopBar.Size = UDim2.new(1, 0, 0, 38)
+TopBar.Size = UDim2.new(1, 0, 0, 80)
 TopBar.BackgroundColor3 = theme.bgLight
 TopBar.BackgroundTransparency = 0.15
 TopBar.BorderSizePixel = 0
@@ -656,24 +741,21 @@ table.insert(themeElements, {obj = Title, prop = "TextColor3", key = "text"})
 
 local LangLabel = Instance.new("TextLabel", TopBar)
 LangLabel.BackgroundTransparency = 1
-LangLabel.Position = UDim2.new(1, -110, 0, 0)
-LangLabel.Size = UDim2.new(0, 100, 1, 0)
+LangLabel.Position = UDim2.new(1, -150, 0, 0)
+LangLabel.Size = UDim2.new(0, 110, 1, 0)
 LangLabel.Font = Enum.Font.Gotham
 LangLabel.Text = L("langStatus")
 LangLabel.TextColor3 = theme.textDim
 LangLabel.TextSize = 10
-LangLabel.Position = UDim2.new(1, -150, 0, 0)
-LangLabel.Size = UDim2.new(0, 110, 1, 0)
 LangLabel.TextXAlignment = Enum.TextXAlignment.Right
 table.insert(themeElements, {obj = LangLabel, prop = "TextColor3", key = "textDim"})
 
--- Clickable X button closes the menu without a keyboard shortcut.
 local CloseButton = Instance.new("TextButton")
 CloseButton.Name = "CloseButton"
 CloseButton.Parent = TopBar
 CloseButton.Size = UDim2.new(0, 28, 0, 28)
-CloseButton.Position = UDim2.new(1, -32, 0.5, -14)
-CloseButton.BackgroundColor3 = Color3.fromRGB(55, 35, 40)
+CloseButton.Position = UDim2.new(1, -36, 0, 8)
+CloseButton.BackgroundColor3 = Color3.fromRGB(215, 20, 120)
 CloseButton.BackgroundTransparency = 0.1
 CloseButton.BorderSizePixel = 0
 CloseButton.Text = "×"
@@ -686,21 +768,30 @@ CloseButton.Selectable = true
 CloseButton.ZIndex = 20
 Instance.new("UICorner", CloseButton).CornerRadius = UDim.new(0, 7)
 CloseButton.Activated:Connect(function()
-    isVisible = false
-    MainFrame.Visible = false
+    if menuAnimationsEnabled then
+        TweenService:Create(CloseButton, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Rotation = 90
+        }):Play()
+        task.delay(0.2, function()
+            if CloseButton.Parent then CloseButton.Rotation = 0 end
+        end)
+    end
+    if setMenuVisible then
+        setMenuVisible(false)
+    else
+        isVisible = false
+        MainFrame.Visible = false
+    end
 end)
 
--- Sol Sekme Çubuğu
 local Sidebar = Instance.new("Frame", MainFrame)
 Sidebar.Name = "Sidebar"
-Sidebar.Size = UDim2.new(0, 50, 1, -38)
-Sidebar.Position = UDim2.new(0, 0, 0, 38)
+Sidebar.Size = UDim2.new(0, 130, 1, -130)
+Sidebar.Position = UDim2.new(0, 0, 0, 80)
 Sidebar.BackgroundColor3 = theme.bgLight
 Sidebar.BackgroundTransparency = 0.2
 Sidebar.BorderSizePixel = 0
 table.insert(themeElements, {obj = Sidebar, prop = "BackgroundColor3", key = "bgLight"})
-
-Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 0)
 
 local SidebarStroke = Instance.new("UIStroke", Sidebar)
 SidebarStroke.Color = theme.border
@@ -708,34 +799,117 @@ SidebarStroke.Thickness = 1
 SidebarStroke.Transparency = 0.5
 table.insert(themeElements, {obj = SidebarStroke, prop = "Color", key = "border"})
 
--- Sekme Butonları
 local tabButtons = {}
 local function createTabBtn(name, text, yPos)
 	local btn = Instance.new("TextButton", Sidebar)
 	btn.Size = UDim2.new(1, -8, 0, 36)
 	btn.Position = UDim2.new(0, 4, 0, yPos)
-	btn.BackgroundColor3 = (name == "Farm") and Color3.fromRGB(40, 40, 50) or theme.bgLighter
+	btn.BackgroundColor3 = (name == "Farm") and Color3.fromRGB(120, 12, 70) or theme.bgLighter
 	btn.BackgroundTransparency = 0.1
 	btn.BorderSizePixel = 0
 	btn.Text = text
 	btn.TextColor3 = (name == "Farm") and Color3.fromRGB(255, 255, 255) or theme.textDim
-	btn.TextSize = 11
+	btn.TextSize = 13
 	btn.Font = Enum.Font.GothamBold
 	btn.Name = name .. "Tab"
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 	return btn
 end
 
-local MainTabBtn = createTabBtn("Farm", L("mainTab"), 10)
-local MiscTabBtn = createTabBtn("Misc", L("miscTab"), 52)
-local ThemeTabBtn = createTabBtn("Theme", L("themeTab"), 94)
+local MainTabBtn = createTabBtn("Farm", "💰 " .. L("mainTab"), 10)
+local MiscTabBtn = createTabBtn("Misc", "⚙️ " .. L("miscTab"), 52)
+local PlayersTabBtn = createTabBtn("Players", "👥 " .. (currentLang == "TR" and "Oyuncular" or "Players"), 94)
+local AnimationsTabBtn = createTabBtn("Animations", "🕺 " .. (currentLang == "TR" and "Animasyonlar" or "Animations"), 136)
 
-tabButtons = {MainTabBtn, MiscTabBtn, ThemeTabBtn}
+tabButtons = {MainTabBtn, MiscTabBtn, PlayersTabBtn, AnimationsTabBtn}
 
--- İçerik Alanı
+do
+	if BACKGROUND_ID ~= "" then
+		local bg = Instance.new("ImageLabel", MainFrame)
+		bg.BackgroundTransparency = 1
+		bg.Size = UDim2.new(1, 0, 1, 0)
+		bg.Image = BACKGROUND_ID
+		bg.ScaleType = Enum.ScaleType.Crop
+		bg.ImageTransparency = 0.5
+		bg.ZIndex = 0
+		Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 12)
+	end
+	Title.Position = UDim2.new(0, 0, 0, 0)
+	Title.Size = UDim2.new(1, 0, 1, 0)
+	Title.Text = "HEXY"
+	Title.Font = Enum.Font.Antique
+	Title.TextSize = 54
+	Title.TextXAlignment = Enum.TextXAlignment.Center
+	Title.ZIndex = 3
+	LangLabel.Visible = false
+	if BANNER_ID ~= "" then
+		local banner = Instance.new("ImageLabel", TopBar)
+		banner.Size = UDim2.new(1, 0, 1, 0)
+		banner.BackgroundTransparency = 1
+		banner.Image = BANNER_ID
+		banner.ScaleType = Enum.ScaleType.Crop
+		banner.ZIndex = 2
+		Instance.new("UICorner", banner).CornerRadius = UDim.new(0, 12)
+		Title.Visible = false
+	end
+
+	local function box(parent, size, position)
+		local f = Instance.new("Frame", parent)
+		f.Size = size
+		f.Position = position
+		f.BackgroundColor3 = theme.bgLighter
+		f.BorderSizePixel = 0
+		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
+		local st = Instance.new("UIStroke", f)
+		st.Color = theme.border
+		table.insert(themeElements, {obj = f, prop = "BackgroundColor3", key = "bgLighter"})
+		table.insert(themeElements, {obj = st, prop = "Color", key = "border"})
+		return f
+	end
+
+	local function label(parent, text, size, position, textSize, font)
+		local t = Instance.new("TextLabel", parent)
+		t.BackgroundTransparency = 1
+		t.Size = size
+		t.Position = position
+		t.Text = text
+		t.TextSize = textSize
+		t.Font = font
+		t.TextColor3 = theme.accent
+		table.insert(themeElements, {obj = t, prop = "TextColor3", key = "accent"})
+		return t
+	end
+
+	local panel = box(MainFrame, UDim2.new(0, 162, 1, -138), UDim2.new(1, -166, 0, 84))
+	panel.Name = "LogoPanel"
+	if LOGO_ID ~= "" then
+		local logo = Instance.new("ImageLabel", panel)
+		logo.BackgroundTransparency = 1
+		logo.Size = UDim2.new(0, 150, 0, 150)
+		logo.Position = UDim2.new(0.5, -75, 0.5, -85)
+		logo.Image = LOGO_ID
+		Instance.new("UICorner", logo).CornerRadius = UDim.new(1, 0)
+	else
+		label(panel, "H", UDim2.new(1, 0, 1, -30), UDim2.new(0, 0, 0, 0), 110, Enum.Font.Antique)
+	end
+	label(panel, "HEXY Script | MM2", UDim2.new(1, 0, 0, 20), UDim2.new(0, 0, 1, -26), 11, Enum.Font.GothamBold)
+
+	local status = box(Sidebar, UDim2.new(1, 0, 0, 45), UDim2.new(0, 0, 1, -45))
+	status.Name = "StatusBox"
+	label(status, currentLang == "TR" and "Durum: Hazır!" or "Status: Ready!", UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0), 12, Enum.Font.GothamBold)
+
+	local camera = Workspace.CurrentCamera
+	if camera then
+		local scale = Instance.new("UIScale", MainFrame)
+		scale.Name = "MenuScale"
+		local vp = camera.ViewportSize
+		scale.Scale = math.min(MENU_SIZE, (vp.X - 20) / 660, (vp.Y - 20) / 374)
+	end
+end
+
 local ContentFrame = Instance.new("Frame", MainFrame)
-ContentFrame.Size = UDim2.new(1, -50, 1, -88)
-ContentFrame.Position = UDim2.new(0, 50, 0, 38)
+ContentFrame.Size = UDim2.new(1, -300, 1, -130)
+ContentFrame.Position = UDim2.new(0, 130, 0, 80)
 ContentFrame.BackgroundTransparency = 1
 
 local MainContent = Instance.new("ScrollingFrame", ContentFrame)
@@ -759,49 +933,282 @@ MiscContent.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 75)
 MiscContent.CanvasSize = UDim2.new(0, 0, 0, 0)
 MiscContent.Visible = false
 
-local ThemeContent = Instance.new("ScrollingFrame", ContentFrame)
-ThemeContent.Name = "ThemeContent"
-ThemeContent.Size = UDim2.new(1, -10, 1, -5)
-ThemeContent.Position = UDim2.new(0, 5, 0, 5)
-ThemeContent.BackgroundTransparency = 1
-ThemeContent.BorderSizePixel = 0
-ThemeContent.ScrollBarThickness = 3
-ThemeContent.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 75)
-ThemeContent.CanvasSize = UDim2.new(0, 0, 0, 0)
-ThemeContent.Visible = false
+local PlayersContent = Instance.new("ScrollingFrame", ContentFrame)
+PlayersContent.Name = "PlayersContent"
+PlayersContent.Size = UDim2.new(1, -10, 1, -5)
+PlayersContent.Position = UDim2.new(0, 5, 0, 5)
+PlayersContent.BackgroundTransparency = 1
+PlayersContent.BorderSizePixel = 0
+PlayersContent.ScrollBarThickness = 3
+PlayersContent.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayersContent.Visible = false
 
-local contentsList = {MainContent, MiscContent, ThemeContent}
+local AnimationsContent = Instance.new("ScrollingFrame", ContentFrame)
+AnimationsContent.Name = "AnimationsContent"
+AnimationsContent.Size = UDim2.new(1, -10, 1, -5)
+AnimationsContent.Position = UDim2.new(0, 5, 0, 5)
+AnimationsContent.BackgroundTransparency = 1
+AnimationsContent.BorderSizePixel = 0
+AnimationsContent.ScrollBarThickness = 3
+AnimationsContent.CanvasSize = UDim2.new(0, 0, 0, 0)
+AnimationsContent.Visible = false
+
+local contentsList = {MainContent, MiscContent, PlayersContent, AnimationsContent}
 for _, scroll in ipairs(contentsList) do
 	local list = Instance.new("UIListLayout", scroll)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.FillDirection = Enum.FillDirection.Vertical
+    list.VerticalAlignment = Enum.VerticalAlignment.Top
 	list.Padding = UDim.new(0, 8)
-	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	
 	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 		scroll.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
 	end)
 end
 
--- Sekme Değiştirme
+local currentTab = "Farm"
+local tabAnimationsEnabled = true
+local hoverAnimationsEnabled = true
+
 local function switchTab(tabName)
-	local contents = {Farm = MainContent, Misc = MiscContent, Theme = ThemeContent}
+	local contents = {Farm = MainContent, Misc = MiscContent, Players = PlayersContent, Animations = AnimationsContent}
 	for _, btn in ipairs(tabButtons) do
-		if btn.Name == tabName .. "Tab" then
-			btn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
-			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-		else
-			btn.BackgroundColor3 = theme.bgLighter
-			btn.TextColor3 = theme.textDim
-		end
+		local active = btn.Name == tabName .. "Tab"
+		local targetColor = active and Color3.fromRGB(120, 12, 70) or theme.bgLighter
+		local targetText = active and Color3.fromRGB(255, 255, 255) or theme.textDim
+		TweenService:Create(btn, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundColor3 = targetColor, TextColor3 = targetText
+		}):Play()
 	end
 	for name, frame in pairs(contents) do
-		frame.Visible = (name == tabName)
+		local shouldShow = name == tabName
+		if shouldShow then
+			frame.Visible = true
+			if tabAnimationsEnabled then
+				frame.Position = UDim2.new(0, 15, 0, 5)
+				TweenService:Create(frame, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+					Position = UDim2.new(0, 5, 0, 5)
+				}):Play()
+			else
+				frame.Position = UDim2.new(0, 5, 0, 5)
+			end
+		else
+			frame.Visible = false
+			frame.Position = UDim2.new(0, 5, 0, 5)
+		end
 	end
+	currentTab = tabName
 end
 
 MainTabBtn.MouseButton1Click:Connect(function() switchTab("Farm") end)
 MiscTabBtn.MouseButton1Click:Connect(function() switchTab("Misc") end)
-ThemeTabBtn.MouseButton1Click:Connect(function() switchTab("Theme") end)
+PlayersTabBtn.MouseButton1Click:Connect(function() switchTab("Players") end)
+AnimationsTabBtn.MouseButton1Click:Connect(function() switchTab("Animations") end)
+
+local function bindHoverTween(button, normalColor, hoverColor)
+	if not button or not button:IsA("GuiButton") then return end
+	button.MouseEnter:Connect(function()
+		if hoverAnimationsEnabled then
+			TweenService:Create(button, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				BackgroundColor3 = hoverColor
+			}):Play()
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		if hoverAnimationsEnabled then
+			local active = button.Name == currentTab .. "Tab"
+			TweenService:Create(button, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				BackgroundColor3 = active and Color3.fromRGB(120, 12, 70) or normalColor
+			}):Play()
+		end
+	end)
+end
+
+for _, tabButton in ipairs(tabButtons) do
+	bindHoverTween(tabButton, theme.bgLighter, Color3.fromRGB(90, 18, 58))
+end
+
+local PlayersHeader = Instance.new("TextLabel", PlayersContent)
+PlayersHeader.Name = "PlayersHeader"
+PlayersHeader.LayoutOrder = 0
+PlayersHeader.Size = UDim2.new(1, -8, 0, 28)
+PlayersHeader.BackgroundTransparency = 1
+PlayersHeader.Text = currentLang == "TR" and "SUNUCUDAKİ OYUNCULAR" or "PLAYERS IN SERVER"
+PlayersHeader.TextColor3 = theme.accent
+PlayersHeader.TextSize = 13
+PlayersHeader.Font = Enum.Font.GothamBold
+PlayersHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local PlayersCount = Instance.new("TextLabel", PlayersContent)
+PlayersCount.Name = "PlayersCount"
+PlayersCount.LayoutOrder = 1
+PlayersCount.Size = UDim2.new(1, -8, 0, 20)
+PlayersCount.BackgroundTransparency = 1
+PlayersCount.Text = "0/" .. tostring(Players.MaxPlayers)
+PlayersCount.TextColor3 = theme.textDim
+PlayersCount.TextSize = 11
+PlayersCount.Font = Enum.Font.Gotham
+PlayersCount.TextXAlignment = Enum.TextXAlignment.Left
+
+local playerRows = {}
+
+local function updatePlayerOrder()
+	local ordered = {}
+	for player in pairs(playerRows) do table.insert(ordered, player) end
+	table.sort(ordered, function(a, b) return a.UserId < b.UserId end)
+	for index, player in ipairs(ordered) do
+		local entry = playerRows[player]
+		if entry.frame.Parent then entry.frame.LayoutOrder = 10 + index end
+	end
+end
+
+local function getMM2Role(player)
+	local character = player.Character
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	local hasKnife, hasGun = false, false
+	local function inspect(container)
+		if not container then return end
+		for _, item in ipairs(container:GetChildren()) do
+			if item:IsA("Tool") then
+				local n = string.lower(item.Name)
+				if n:find("knife", 1, true) then hasKnife = true end
+				if n == "gun" or n:find("revolver", 1, true) then hasGun = true end
+			end
+		end
+	end
+	inspect(character)
+	inspect(backpack)
+	if hasKnife then return currentLang == "TR" and "KATİL" or "MURDERER", Color3.fromRGB(235, 75, 90) end
+	if hasGun then return currentLang == "TR" and "ŞERİF" or "SHERIFF", Color3.fromRGB(80, 160, 255) end
+	return currentLang == "TR" and "MASUM" or "INNOCENT", Color3.fromRGB(100, 205, 135)
+end
+
+local function removePlayerRow(player)
+	local row = playerRows[player]
+	if row then
+		if row.connections then
+			for _, connection in ipairs(row.connections) do pcall(function() connection:Disconnect() end) end
+		end
+		if row.frame then row.frame:Destroy() end
+		playerRows[player] = nil
+		updatePlayerOrder()
+	end
+end
+
+local function addPlayerRow(player)
+	if playerRows[player] then return end
+	local frame = Instance.new("Frame", PlayersContent)
+	frame.Name = "Player_" .. tostring(player.UserId)
+	frame.Size = UDim2.new(1, -8, 0, 58)
+    frame.AnchorPoint = Vector2.new(0, 0)
+	frame.BackgroundColor3 = theme.bgLighter
+	frame.BackgroundTransparency = 0.08
+	frame.BorderSizePixel = 0
+	frame.LayoutOrder = 10 + #Players:GetPlayers()
+    frame.Position = UDim2.new(0, 0, 0, 0)
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+	local stroke = Instance.new("UIStroke", frame)
+	stroke.Color = theme.border
+	stroke.Transparency = 0.35
+
+	local avatar = Instance.new("ImageLabel", frame)
+	avatar.Name = "Avatar"
+	avatar.Size = UDim2.new(0, 44, 0, 44)
+	avatar.Position = UDim2.new(0, 7, 0, 7)
+	avatar.BackgroundColor3 = theme.bg
+	avatar.BorderSizePixel = 0
+	avatar.Image = ""
+	Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
+
+	local username = Instance.new("TextLabel", frame)
+	username.Name = "Username"
+	username.BackgroundTransparency = 1
+	username.Position = UDim2.new(0, 60, 0, 8)
+	username.Size = UDim2.new(1, -126, 0, 20)
+	username.Text = "@" .. player.Name
+	username.TextColor3 = theme.text
+	username.TextSize = 12
+	username.Font = Enum.Font.GothamBold
+	username.TextXAlignment = Enum.TextXAlignment.Left
+	username.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local roleLabel = Instance.new("TextLabel", frame)
+	roleLabel.Name = "Role"
+	roleLabel.BackgroundTransparency = 1
+	roleLabel.Position = UDim2.new(0, 60, 0, 30)
+	roleLabel.Size = UDim2.new(1, -126, 0, 17)
+	roleLabel.Text = currentLang == "TR" and "Rol kontrol ediliyor..." or "Checking role..."
+	roleLabel.TextColor3 = theme.textDim
+	roleLabel.TextSize = 10
+	roleLabel.Font = Enum.Font.Gotham
+	roleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+	local entry = {frame = frame, role = roleLabel, connections = {}}
+	playerRows[player] = entry
+	updatePlayerOrder()
+	local function refreshRole()
+		if not frame.Parent then return end
+		local role, color = getMM2Role(player)
+		roleLabel.Text = role
+		roleLabel.TextColor3 = color
+	end
+	if player.CharacterAdded then
+		table.insert(entry.connections, player.CharacterAdded:Connect(function()
+			task.delay(0.5, refreshRole)
+		end))
+	end
+	if player.Character then
+		table.insert(entry.connections, player.Character.ChildAdded:Connect(refreshRole))
+		table.insert(entry.connections, player.Character.ChildRemoved:Connect(refreshRole))
+	end
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		table.insert(entry.connections, backpack.ChildAdded:Connect(refreshRole))
+		table.insert(entry.connections, backpack.ChildRemoved:Connect(refreshRole))
+	end
+	task.spawn(function()
+		local ok, image = pcall(function()
+			return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+		end)
+		if ok and avatar.Parent and playerRows[player] == entry then avatar.Image = image end
+	end)
+	refreshRole()
+end
+
+local function refreshPlayersList()
+	local current = Players:GetPlayers()
+	PlayersCount.Text = tostring(#current) .. "/" .. tostring(Players.MaxPlayers)
+	for _, player in ipairs(current) do addPlayerRow(player) end
+	for player in pairs(playerRows) do
+		if player.Parent ~= Players then removePlayerRow(player) end
+	end
+end
+
+Players.PlayerAdded:Connect(function(player)
+	addPlayerRow(player)
+	refreshPlayersList()
+end)
+Players.PlayerRemoving:Connect(function(player)
+	removePlayerRow(player)
+	refreshPlayersList()
+end)
+for _, player in ipairs(Players:GetPlayers()) do addPlayerRow(player) end
+refreshPlayersList()
+task.spawn(function()
+	while ScreenGui.Parent do
+		for player, entry in pairs(playerRows) do
+			if player.Parent == Players then
+				local role, color = getMM2Role(player)
+				if entry.role and entry.role.Parent then
+					entry.role.Text = role
+					entry.role.TextColor3 = color
+				end
+			end
+		end
+		task.wait(1)
+	end
+end)
 
 -- ============================================================
 -- TEMA UYGULAMA
@@ -947,11 +1354,6 @@ local function createInput(parent, text, defaultText, callback)
 	TextBox.BorderSizePixel = 0
 	Instance.new("UICorner", TextBox).CornerRadius = UDim.new(0, 6)
 	
-	local TBStroke = Instance.new("UIStroke", TextBox)
-	TBStroke.Color = Color3.fromRGB(55, 55, 65)
-	TBStroke.Thickness = 1
-	TBStroke.Transparency = 0.5
-	
 	TextBox.FocusLost:Connect(function()
 		if callback then callback(TextBox.Text) end
 	end)
@@ -960,193 +1362,21 @@ local function createInput(parent, text, defaultText, callback)
 end
 
 -- ============================================================
--- RENK PICKER
--- ============================================================
-local function createColorPicker(parent, labelText, colorKey, defaultColor)
-	local frame = Instance.new("Frame")
-	frame.Parent = parent
-	frame.Size = UDim2.new(1, -10, 0, 40)
-	frame.BackgroundColor3 = theme.bgLighter
-	frame.BackgroundTransparency = 0.15
-	frame.BorderSizePixel = 0
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-	table.insert(themeElements, {obj = frame, prop = "BackgroundColor3", key = "bgLighter"})
-	
-	local fStroke = Instance.new("UIStroke", frame)
-	fStroke.Color = theme.border
-	fStroke.Thickness = 1
-	fStroke.Transparency = 0.4
-	table.insert(themeElements, {obj = fStroke, prop = "Color", key = "border"})
-	
-	local lbl = Instance.new("TextLabel", frame)
-	lbl.Size = UDim2.new(0.6, 0, 1, 0)
-	lbl.Position = UDim2.new(0, 12, 0, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamMedium
-	lbl.Text = labelText
-	lbl.TextColor3 = Color3.fromRGB(200, 200, 200)
-	lbl.TextSize = 12
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	
-	local preview = Instance.new("Frame", frame)
-	preview.Size = UDim2.new(0, 28, 0, 28)
-	preview.Position = UDim2.new(1, -40, 0.5, -14)
-	preview.BackgroundColor3 = defaultColor
-	preview.BorderSizePixel = 0
-	Instance.new("UICorner", preview).CornerRadius = UDim.new(0, 6)
-	
-	local previewStroke = Instance.new("UIStroke", preview)
-	previewStroke.Color = Color3.fromRGB(255, 255, 255)
-	previewStroke.Thickness = 1.5
-	previewStroke.Transparency = 0.5
-	
-	local btn = Instance.new("TextButton", frame)
-	btn.Size = UDim2.new(1, 0, 1, 0)
-	btn.BackgroundTransparency = 1
-	btn.Text = ""
-	
-	btn.MouseButton1Click:Connect(function()
-		local colors = {
-			Color3.fromRGB(12, 12, 16),
-			Color3.fromRGB(30, 0, 45),
-			Color3.fromRGB(45, 0, 0),
-			Color3.fromRGB(0, 15, 35),
-			Color3.fromRGB(0, 25, 10),
-			Color3.fromRGB(35, 0, 20),
-			Color3.fromRGB(25, 20, 0),
-		}
-		local current = preview.BackgroundColor3
-		local nextIdx = 1
-		for i, c in ipairs(colors) do
-			if math.abs(c.R - current.R) < 0.01 and math.abs(c.G - current.G) < 0.01 and math.abs(c.B - current.B) < 0.01 then
-				nextIdx = (i % #colors) + 1
-				break
-			end
-		end
-		local newColor = colors[nextIdx]
-		preview.BackgroundColor3 = newColor
-		theme[colorKey] = newColor
-		applyTheme()
-		saveSettings()
-	end)
-	
-	return frame
-end
-
--- ============================================================
--- PRESET BUTON
--- ============================================================
-local function createPresetBtn(parent, text, presetData, xPos, yPos)
-	local btn = Instance.new("TextButton")
-	btn.Parent = parent
-	btn.Size = UDim2.new(0.3, -6, 0, 32)
-	btn.Position = UDim2.new(xPos, 0, 0, yPos)
-	btn.BackgroundColor3 = presetData.bg
-	btn.BackgroundTransparency = 0.2
-	btn.BorderSizePixel = 0
-	btn.Text = text
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.TextSize = 11
-	btn.Font = Enum.Font.GothamBold
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-	
-	local pStroke = Instance.new("UIStroke", btn)
-	pStroke.Color = presetData.border
-	pStroke.Thickness = 1.5
-	pStroke.Transparency = 0.3
-	
-	btn.MouseButton1Click:Connect(function()
-		theme.bg = presetData.bg
-		theme.bgLight = presetData.bgLight
-		theme.bgLighter = presetData.bgLighter
-		theme.border = presetData.border
-		theme.accent = presetData.accent
-		applyTheme()
-		saveSettings()
-	end)
-	
-	return btn
-end
-
--- ============================================================
 -- ANA SAYFA ELEMANLARI
 -- ============================================================
 createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 	autoFarmEnabled = state
 	if state then
-		-- In the lobby, only remember the user's preference; do not move the character.
 		if not roundActive or not start_position then
-			-- Remember the toggle, but do not move until RoundStart has verified the real map spawn.
 			farming = false
-			if not noclipEnabled and not safeUndergroundActive then
-				stopStabilization()
-			end
 			saveSettings()
 			return
 		end
-		-- Leave the AFK hiding spot and return to the verified map spawn before farming.
-		if safeUndergroundActive then
-			local hrp = getHRP()
-			if hrp then
-				hrp.Anchored = false
-				if start_position then hrp.CFrame = start_position end
-			end
-			safeUndergroundActive = false
-			safeUndergroundTarget = nil
-			restoreCharacterCollisions()
-		end
 		farming = roundActive and not isDead and not bag_full
-		if farming then unStabilizeCharacter() end
-		if not noclipEnabled then stopStabilization() end
+		if farming then prepareFarmCharacter() end
 	else
 		farming = false
-		-- Only use the underground AFK spot when Underground Mode is enabled.
-		if roundActive and undergroundMode and not isDead and start_position then
-			safeUndergroundTarget = start_position + Vector3.new(0, -31, 0)
-			safeUndergroundActive = true
-			local hrp = getHRP()
-			local char = LocalPlayer.Character
-			if hrp then
-				disableCharacterCollisions(char)
-				hrp.CFrame = safeUndergroundTarget
-				hrp.Anchored = true
-				zeroCharacterVelocity(hrp, char)
-			end
-			startStabilization()
-		elseif not noclipEnabled and not safeUndergroundActive then
-			stopStabilization()
-		end
-	end
-end)
-
-createToggle(MainContent, "Underground", L("underground"), function(state)
-	undergroundMode = state
-	saveSettings()
-	if not roundActive or isDead then return end
-	if state and not autoFarmEnabled and start_position then
-		safeMoveToken += 1
-		safeUndergroundTarget = start_position + Vector3.new(0, -31, 0)
-		safeUndergroundActive = true
-		farming = false
-		local hrp = getHRP()
-		if hrp then
-			disableCharacterCollisions(LocalPlayer.Character)
-			hrp.CFrame = safeUndergroundTarget
-			hrp.Anchored = true
-			zeroCharacterVelocity(hrp, LocalPlayer.Character)
-		end
-		startStabilization()
-	elseif not state and safeUndergroundActive then
-		safeMoveToken += 1
-		safeUndergroundActive = false
-		safeUndergroundTarget = nil
-		local hrp = getHRP()
-		if hrp then
-			hrp.Anchored = false
-			if start_position then hrp.CFrame = start_position end
-		end
-		restoreCharacterCollisions()
-		if not noclipEnabled then stopStabilization() end
+        if not resetting then restoreFarmCharacterPosition() end
 	end
 end)
 
@@ -1154,13 +1384,30 @@ createToggle(MainContent, "AutoReset", L("autoReset"), function(state)
 	autoResetEnabled = state
 end)
 
+createToggle(MainContent, "AntiAFK", L("antiAfk"), function(state)
+	if antiAfkConnection then
+		antiAfkConnection:Disconnect()
+		antiAfkConnection = nil
+	end
+	if state then
+		antiAfkConnection = LocalPlayer.Idled:Connect(function()
+			pcall(function()
+				local VirtualUser = game:GetService("VirtualUser")
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton2(Vector2.new(0, 0))
+			end)
+		end)
+	end
+	saveSettings()
+end)
+
 local speedInputFrame, speedBox = createInput(MainContent, L("speed"), tostring(farmSpeed), function(val)
 	local num = tonumber(val)
 	if num then
-		farmSpeed = math.clamp(num, 1, 50)
-		speedBox.Text = tostring(farmSpeed)
+		farmSpeed = num >= 21 and 21 or 20
 		saveSettings()
 	end
+	speedBox.Text = tostring(farmSpeed)
 end)
 
 local WarningLabel = Instance.new("TextLabel", MainContent)
@@ -1172,13 +1419,401 @@ WarningLabel.TextColor3 = Color3.fromRGB(255, 180, 50)
 WarningLabel.TextSize = 10
 WarningLabel.TextXAlignment = Enum.TextXAlignment.Center
 
+local OtherHeader = Instance.new("TextLabel", MainContent)
+OtherHeader.Name = "FarmOtherHeader"
+OtherHeader.Size = UDim2.new(1, -10, 0, 24)
+OtherHeader.BackgroundTransparency = 1
+OtherHeader.Font = Enum.Font.GothamBold
+OtherHeader.Text = currentLang == "TR" and "OTHER" or "OTHER"
+OtherHeader.TextColor3 = theme.accent
+OtherHeader.TextSize = 12
+OtherHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+createToggle(MainContent, "AntiFling", "Anti fling", function(state)
+    antiFlingEnabled = state
+    if state then
+        startAutoAntiFling()
+    else
+        stopAutoAntiFling()
+    end
+end)
+
+-- ============================================================
+-- ANİMASYON AYARLARI
+-- ============================================================
+savedToggleStates.MenuAnimations = savedToggleStates.MenuAnimations ~= false
+savedToggleStates.TabAnimations = savedToggleStates.TabAnimations ~= false
+savedToggleStates.HoverAnimations = savedToggleStates.HoverAnimations ~= false
+
+menuAnimationsEnabled = savedToggleStates.MenuAnimations
+tabAnimationsEnabled = savedToggleStates.TabAnimations
+hoverAnimationsEnabled = savedToggleStates.HoverAnimations
+
+createToggle(AnimationsContent, "MenuAnimations", currentLang == "TR" and "Menü Açma/Kapama" or "Menu Open/Close", function(state)
+	menuAnimationsEnabled = state
+end)
+createToggle(AnimationsContent, "TabAnimations", currentLang == "TR" and "Sekme Geçişleri" or "Tab Transitions", function(state)
+	tabAnimationsEnabled = state
+end)
+createToggle(AnimationsContent, "HoverAnimations", currentLang == "TR" and "Buton Hover Efektleri" or "Button Hover Effects", function(state)
+	hoverAnimationsEnabled = state
+end)
+
+-- ============================================================
+-- TROLL ANİMASYONLARI
+-- Yalnızca isim filtresine uyan animasyon paketleri yüklenir.
+-- Farm akışına müdahale etmemek için bu sistem ayrı tutulur.
+-- ============================================================
+local trollAnimationCatalog = {}
+local trollAnimationRows = {}
+local activeTrollAnimationName = nil
+local originalAnimateIds = {}
+local trollAnimationBusy = false
+
+local TROLL_ANIMATION_URLS = {
+	"https://raw.githubusercontent.com/7yd7/sniper-Emote/refs/heads/test/AnimationSniper.json",
+	"https://raw.githubusercontent.com/7yd7/sniper-Emote/refs/heads/test/AnimationSniperoffsale.json"
+}
+
+local TROLL_ANIMATION_KEYWORDS = {
+	"troll", "goofy", "zombie", "oldschool", "old school", "levitation",
+	"silly", "flop", "ragdoll", "laugh", "monster", "ghost", "alien",
+	"skeleton", "creepy", "horror", "weird", "funny", "clown", "meme",
+	"dizzy", "crazy", "bizarre"
+}
+
+local AnimationsHeader = Instance.new("TextLabel", AnimationsContent)
+AnimationsHeader.Name = "AnimationsHeader"
+AnimationsHeader.Size = UDim2.new(1, -8, 0, 25)
+AnimationsHeader.BackgroundTransparency = 1
+AnimationsHeader.Text = currentLang == "TR" and "FULL TROLL ANİMASYONLARI" or "FULL TROLL ANIMATIONS"
+AnimationsHeader.TextColor3 = theme.accent
+AnimationsHeader.TextSize = 13
+AnimationsHeader.Font = Enum.Font.GothamBold
+AnimationsHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local AnimationsInfo = Instance.new("TextLabel", AnimationsContent)
+AnimationsInfo.Name = "AnimationsInfo"
+AnimationsInfo.Size = UDim2.new(1, -8, 0, 34)
+AnimationsInfo.BackgroundTransparency = 1
+AnimationsInfo.Text = currentLang == "TR"
+	and "Liste GitHub animasyon kataloğundan taranır. Normal danslar filtre dışında bırakılır."
+	or "Scans the GitHub animation catalog. Regular dances are filtered out."
+AnimationsInfo.TextColor3 = theme.textDim
+AnimationsInfo.TextSize = 10
+AnimationsInfo.TextWrapped = true
+AnimationsInfo.Font = Enum.Font.Gotham
+AnimationsInfo.TextXAlignment = Enum.TextXAlignment.Left
+
+local AnimationsStatus = Instance.new("TextLabel", AnimationsContent)
+AnimationsStatus.Name = "AnimationsStatus"
+AnimationsStatus.Size = UDim2.new(1, -8, 0, 20)
+AnimationsStatus.BackgroundTransparency = 1
+AnimationsStatus.Text = currentLang == "TR" and "Henüz yüklenmedi." or "Not loaded yet."
+AnimationsStatus.TextColor3 = theme.textDim
+AnimationsStatus.TextSize = 10
+AnimationsStatus.Font = Enum.Font.Gotham
+AnimationsStatus.TextXAlignment = Enum.TextXAlignment.Left
+
+local function makeAnimationActionButton(parent, buttonText, callback, order)
+	local button = Instance.new("TextButton", parent)
+	button.Size = UDim2.new(1, -8, 0, 32)
+	button.BackgroundColor3 = theme.bgLighter
+	button.BackgroundTransparency = 0.1
+	button.BorderSizePixel = 0
+	button.Text = buttonText
+	button.TextColor3 = theme.text
+	button.TextSize = 11
+	button.Font = Enum.Font.GothamBold
+	button.LayoutOrder = order or 0
+	button.AutoButtonColor = true
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 7)
+	local stroke = Instance.new("UIStroke", button)
+	stroke.Color = theme.border
+	stroke.Transparency = 0.35
+	table.insert(themeElements, {obj = button, prop = "BackgroundColor3", key = "bgLighter"})
+	table.insert(themeElements, {obj = stroke, prop = "Color", key = "border"})
+	button.Activated:Connect(callback)
+	return button
+end
+
+local function clearTrollAnimationRows()
+	for _, row in ipairs(trollAnimationRows) do
+		if row and row.Parent then row:Destroy() end
+	end
+	table.clear(trollAnimationRows)
+end
+
+local function isTrollAnimationName(name)
+	local lowerName = string.lower(tostring(name or ""))
+	for _, keyword in ipairs(TROLL_ANIMATION_KEYWORDS) do
+		if lowerName:find(keyword, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function refreshCharacterAnimationController()
+	if autoFarmEnabled or farming or resetting then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		pcall(function()
+			for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+				track:Stop(0.12)
+			end
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end)
+	end
+end
+
+local function restoreTrollAnimationSet()
+	local char = LocalPlayer.Character
+	local animate = char and char:FindFirstChild("Animate")
+	if animate then
+		for animationObject, originalId in pairs(originalAnimateIds) do
+			if animationObject and animationObject.Parent then
+				pcall(function() animationObject.AnimationId = originalId end)
+			end
+		end
+	end
+	table.clear(originalAnimateIds)
+	activeTrollAnimationName = nil
+	refreshCharacterAnimationController()
+end
+
+local function collectBundleAnimations(bundleItems)
+	local mappings = {}
+	if type(bundleItems) ~= "table" then return mappings end
+
+	for _, assetIds in pairs(bundleItems) do
+		if type(assetIds) == "table" then
+			for _, assetId in pairs(assetIds) do
+				local ok, objects = pcall(function()
+					return game:GetObjects("rbxassetid://" .. tostring(assetId))
+				end)
+				if ok and type(objects) == "table" then
+					local function scan(node, path)
+						for _, child in ipairs(node:GetChildren()) do
+							if child:IsA("Animation") then
+								local parts = string.split(path .. "." .. child.Name, ".")
+								if #parts >= 2 then
+									table.insert(mappings, {
+										category = parts[#parts - 1],
+										name = parts[#parts],
+										animationId = child.AnimationId
+									})
+								end
+							elseif #child:GetChildren() > 0 then
+								scan(child, path .. "." .. child.Name)
+							end
+						end
+					end
+					for _, object in ipairs(objects) do
+						scan(object, object.Name)
+						task.delay(0.1, function()
+							if object and object.Parent then pcall(function() object:Destroy() end) end
+						end)
+					end
+				end
+			end
+		end
+	end
+	return mappings
+end
+
+local function applyTrollAnimationPack(item)
+	if trollAnimationBusy then return end
+	if autoFarmEnabled or farming or resetting then
+		AnimationsStatus.Text = currentLang == "TR"
+			and "Önce AutoFarm'ı kapat."
+			or "Turn off AutoFarm first."
+		return
+	end
+	if not item or type(item.bundledItems) ~= "table" then
+		AnimationsStatus.Text = currentLang == "TR" and "Bu pakette animasyon verisi yok." or "This pack has no animation data."
+		return
+	end
+
+	if activeTrollAnimationName then
+		restoreTrollAnimationSet()
+	end
+	trollAnimationBusy = true
+	AnimationsStatus.Text = (currentLang == "TR" and "Uygulanıyor: " or "Applying: ") .. tostring(item.name)
+	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	local animate = char:WaitForChild("Animate", 5)
+	if not animate then
+		AnimationsStatus.Text = currentLang == "TR" and "Animate klasörü bulunamadı." or "Animate folder not found."
+		trollAnimationBusy = false
+		return
+	end
+
+	local mappings = collectBundleAnimations(item.bundledItems)
+	if #mappings == 0 then
+		AnimationsStatus.Text = currentLang == "TR" and "Paket animasyonları okunamadı." or "Could not read this pack's animations."
+		trollAnimationBusy = false
+		return
+	end
+
+	if next(originalAnimateIds) == nil then
+		for _, descendant in ipairs(animate:GetDescendants()) do
+			if descendant:IsA("Animation") then
+				originalAnimateIds[descendant] = descendant.AnimationId
+			end
+		end
+	end
+
+	local mappingByCategory = {}
+	for _, mapping in ipairs(mappings) do
+		local category = string.lower(mapping.category)
+		mappingByCategory[category] = mappingByCategory[category] or {}
+		mappingByCategory[category][string.lower(mapping.name)] = mapping.animationId
+	end
+
+	local changed = 0
+	for category, byName in pairs(mappingByCategory) do
+		local categoryFolder = animate:FindFirstChild(category)
+		if not categoryFolder then
+			for _, child in ipairs(animate:GetChildren()) do
+				if string.lower(child.Name) == category then
+					categoryFolder = child
+					break
+				end
+			end
+		end
+		if categoryFolder then
+			for _, animationObject in ipairs(categoryFolder:GetChildren()) do
+				if animationObject:IsA("Animation") then
+					local replacement = byName[string.lower(animationObject.Name)]
+					if replacement then
+						animationObject.AnimationId = replacement
+						changed += 1
+					end
+				end
+			end
+		end
+	end
+
+	if changed > 0 then
+		activeTrollAnimationName = item.name
+		refreshCharacterAnimationController()
+		AnimationsStatus.Text = (currentLang == "TR" and "Aktif: " or "Active: ") .. item.name .. " (" .. changed .. ")"
+	else
+		AnimationsStatus.Text = currentLang == "TR"
+			and "Bu paket karakter animasyonlarıyla eşleşmedi."
+			or "This pack did not match the character animation rig."
+	end
+	trollAnimationBusy = false
+end
+
+local function renderTrollAnimationList()
+	clearTrollAnimationRows()
+	table.sort(trollAnimationCatalog, function(a, b)
+		return string.lower(a.name) < string.lower(b.name)
+	end)
+	for index, item in ipairs(trollAnimationCatalog) do
+		local row = makeAnimationActionButton(
+			AnimationsContent,
+			"▶  " .. tostring(item.name),
+			function() applyTrollAnimationPack(item) end,
+			100 + index
+		)
+		table.insert(trollAnimationRows, row)
+	end
+end
+
+local function loadTrollAnimationCatalog()
+	if AnimationsStatus:GetAttribute("Loading") then return end
+	AnimationsStatus:SetAttribute("Loading", true)
+	AnimationsStatus.Text = currentLang == "TR" and "Katalog indiriliyor..." or "Downloading catalog..."
+	task.spawn(function()
+		local found = {}
+		local seen = {}
+		local loadedSources = 0
+		for _, url in ipairs(TROLL_ANIMATION_URLS) do
+			local ok, decoded = pcall(function()
+				local raw = game:HttpGet(url)
+				local data = HttpService:JSONDecode(raw)
+				return data and data.data or {}
+			end)
+			if ok and type(decoded) == "table" then
+				loadedSources += 1
+				for _, item in pairs(decoded) do
+					local id = tonumber(item.id)
+					local name = tostring(item.name or "")
+					if id and id > 0 and not seen[id] and isTrollAnimationName(name) and type(item.bundledItems) == "table" then
+						seen[id] = true
+						table.insert(found, {
+							id = id,
+							name = name,
+							bundledItems = item.bundledItems
+						})
+					end
+				end
+			end
+			task.wait(0.1)
+		end
+		trollAnimationCatalog = found
+		renderTrollAnimationList()
+		AnimationsStatus:SetAttribute("Loading", false)
+		if loadedSources == 0 then
+			AnimationsStatus.Text = currentLang == "TR"
+				and "Katalog indirilemedi. Executor HTTP desteğini kontrol et."
+				or "Could not download catalog. Check executor HTTP support."
+		elseif #found == 0 then
+			AnimationsStatus.Text = currentLang == "TR"
+				and "Filtreye uyan troll paketi bulunamadı."
+				or "No troll packs matched the filter."
+		else
+			AnimationsStatus.Text = (currentLang == "TR" and "Bulunan troll paketi: " or "Troll packs found: ") .. #found
+		end
+	end)
+end
+
+makeAnimationActionButton(
+	AnimationsContent,
+	currentLang == "TR" and "TROLL ANİMASYONLARINI YÜKLE" or "LOAD TROLL ANIMATIONS",
+	loadTrollAnimationCatalog,
+	1
+)
+makeAnimationActionButton(
+	AnimationsContent,
+	currentLang == "TR" and "ANİMASYONU DURDUR / ESKİ HALİNE DÖN" or "STOP / RESTORE DEFAULT ANIMATIONS",
+	function()
+		restoreTrollAnimationSet()
+		AnimationsStatus.Text = currentLang == "TR" and "Varsayılan animasyonlara dönüldü." or "Default animations restored."
+	end,
+	2
+)
+
+-- Farm veya respawn başladığında animasyon paketini geri al.
+task.spawn(function()
+	while ScreenGui.Parent do
+		if activeTrollAnimationName and (autoFarmEnabled or farming or resetting) then
+			restoreTrollAnimationSet()
+			AnimationsStatus.Text = currentLang == "TR"
+				and "Farm için animasyon geri alındı."
+				or "Animation pack restored for Farm."
+		end
+		task.wait(0.25)
+	end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+	if activeTrollAnimationName then
+		restoreTrollAnimationSet()
+	end
+end)
+
+-- ============================================================
+
 -- ============================================================
 -- DİĞER SAYFA ELEMANLARI
 -- ============================================================
 createToggle(MiscContent, "AutoSave", L("autoSave"), function(state)
 	autoSaveEnabled = state
 	savedToggleStates.AutoSave = state
-	-- Write immediately when toggled, including when the user turns AutoSave off.
 	saveSettings(true)
 end)
 
@@ -1197,50 +1832,6 @@ else
 	AutoSaveInfo.Text = "Kalıcı kayıt için executor readfile/writefile desteği gerekir."
 end
 
-createToggle(MiscContent, "AntiAFK", L("antiAfk"), function(state)
-	-- Local Anti-AFK only; does not download or execute remote code.
-	if antiAfkConnection then
-		antiAfkConnection:Disconnect()
-		antiAfkConnection = nil
-	end
-	if state then
-		antiAfkConnection = LocalPlayer.Idled:Connect(function()
-			pcall(function()
-				local VirtualUser = game:GetService("VirtualUser")
-				VirtualUser:CaptureController()
-				VirtualUser:ClickButton2(Vector2.new(0, 0))
-			end)
-		end)
-	end
-	saveSettings()
-end)
-
-createToggle(MiscContent, "Noclip", L("noclip"), function(state)
-	noclipEnabled = state
-	if state then
-		startStabilization()
-		noclipConnection = RunService.Stepped:Connect(function()
-			if getgenv()[sessionKey] ~= mySession then return end
-			local char = LocalPlayer.Character
-			if char then
-				for _, part in pairs(char:GetDescendants()) do
-					if part:IsA("BasePart") then
-						part.CanCollide = false
-					end
-				end
-			end
-		end)
-	else
-		if noclipConnection then
-			noclipConnection:Disconnect()
-			noclipConnection = nil
-		end
-		if not autoFarmEnabled and not safeUndergroundActive then
-			stopStabilization()
-		end
-	end
-end)
-
 createInput(MiscContent, L("webhookPlaceholder"), webhookURL, function(val)
 	webhookURL = val
 	saveSettings()
@@ -1256,131 +1847,7 @@ WebhookTimerLabel.TextSize = 11
 WebhookTimerLabel.TextXAlignment = Enum.TextXAlignment.Center
 
 -- ============================================================
--- TEMA SAYFA ELEMANLARI
--- ============================================================
-local ThemeTitle = Instance.new("TextLabel", ThemeContent)
-ThemeTitle.Size = UDim2.new(1, -10, 0, 20)
-ThemeTitle.BackgroundTransparency = 1
-ThemeTitle.Font = Enum.Font.GothamBold
-ThemeTitle.Text = L("themeTitle")
-ThemeTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-ThemeTitle.TextSize = 13
-ThemeTitle.TextXAlignment = Enum.TextXAlignment.Left
-
-createColorPicker(ThemeContent, L("bgColor"), "bg", theme.bg)
-createColorPicker(ThemeContent, L("borderColor"), "border", theme.border)
-createColorPicker(ThemeContent, L("accentColor"), "accent", theme.accent)
-
-local TransFrame = Instance.new("Frame", ThemeContent)
-TransFrame.Size = UDim2.new(1, -10, 0, 40)
-TransFrame.BackgroundColor3 = theme.bgLighter
-TransFrame.BackgroundTransparency = 0.15
-TransFrame.BorderSizePixel = 0
-Instance.new("UICorner", TransFrame).CornerRadius = UDim.new(0, 8)
-table.insert(themeElements, {obj = TransFrame, prop = "BackgroundColor3", key = "bgLighter"})
-
-local TransStroke = Instance.new("UIStroke", TransFrame)
-TransStroke.Color = theme.border
-TransStroke.Thickness = 1
-TransStroke.Transparency = 0.4
-table.insert(themeElements, {obj = TransStroke, prop = "Color", key = "border"})
-
-local TransLbl = Instance.new("TextLabel", TransFrame)
-TransLbl.Size = UDim2.new(0.5, 0, 1, 0)
-TransLbl.Position = UDim2.new(0, 12, 0, 0)
-TransLbl.BackgroundTransparency = 1
-TransLbl.Font = Enum.Font.GothamMedium
-TransLbl.Text = L("transparency")
-TransLbl.TextColor3 = Color3.fromRGB(200, 200, 200)
-TransLbl.TextSize = 12
-TransLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local TransVal = Instance.new("TextLabel", TransFrame)
-TransVal.Size = UDim2.new(0, 40, 1, 0)
-TransVal.Position = UDim2.new(1, -50, 0, 0)
-TransVal.BackgroundTransparency = 1
-TransVal.Font = Enum.Font.GothamBold
-TransVal.Text = "25%"
-TransVal.TextColor3 = Color3.fromRGB(255, 255, 255)
-TransVal.TextSize = 11
-
-local TransSlider = Instance.new("TextButton", TransFrame)
-TransSlider.Size = UDim2.new(0, 80, 0, 6)
-TransSlider.Position = UDim2.new(0.5, 10, 0.5, -3)
-TransSlider.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
-TransSlider.BorderSizePixel = 0
-TransSlider.Text = ""
-Instance.new("UICorner", TransSlider).CornerRadius = UDim.new(1, 0)
-
-local TransFill = Instance.new("Frame", TransSlider)
-TransFill.Size = UDim2.new(0.25, 0, 1, 0)
-TransFill.BackgroundColor3 = theme.accent
-TransFill.BorderSizePixel = 0
-Instance.new("UICorner", TransFill).CornerRadius = UDim.new(1, 0)
-
-local TransKnob = Instance.new("Frame", TransSlider)
-TransKnob.Size = UDim2.new(0, 12, 0, 12)
-TransKnob.Position = UDim2.new(0.25, -6, 0.5, -6)
-TransKnob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-TransKnob.BorderSizePixel = 0
-Instance.new("UICorner", TransKnob).CornerRadius = UDim.new(1, 0)
-
-local draggingSlider = false
-TransSlider.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		draggingSlider = true
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-		local pos = math.clamp((input.Position.X - TransSlider.AbsolutePosition.X) / TransSlider.AbsoluteSize.X, 0, 1)
-		TransFill.Size = UDim2.new(pos, 0, 1, 0)
-		TransKnob.Position = UDim2.new(pos, -6, 0.5, -6)
-		theme.transparency = 1 - pos
-		TransVal.Text = math.floor(pos * 100) .. "%"
-		MainFrame.BackgroundTransparency = theme.transparency
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		draggingSlider = false
-		saveSettings()
-	end
-end)
-
-local PresetTitle = Instance.new("TextLabel", ThemeContent)
-PresetTitle.Size = UDim2.new(1, -10, 0, 20)
-PresetTitle.BackgroundTransparency = 1
-PresetTitle.Font = Enum.Font.GothamBold
-PresetTitle.Text = L("presets")
-PresetTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-PresetTitle.TextSize = 12
-PresetTitle.TextXAlignment = Enum.TextXAlignment.Left
-
-local PresetGrid = Instance.new("Frame", ThemeContent)
-PresetGrid.Size = UDim2.new(1, -10, 0, 80)
-PresetGrid.BackgroundTransparency = 1
-PresetGrid.BorderSizePixel = 0
-
-local presets = {
-	{L("presetDark"), {bg = Color3.fromRGB(12, 12, 16), bgLight = Color3.fromRGB(18, 18, 22), bgLighter = Color3.fromRGB(22, 22, 28), border = Color3.fromRGB(45, 45, 55), accent = Color3.fromRGB(70, 200, 100)}},
-	{L("presetPurple"), {bg = Color3.fromRGB(25, 0, 40), bgLight = Color3.fromRGB(35, 0, 55), bgLighter = Color3.fromRGB(45, 0, 70), border = Color3.fromRGB(120, 50, 180), accent = Color3.fromRGB(180, 100, 255)}},
-	{L("presetRed"), {bg = Color3.fromRGB(30, 0, 0), bgLight = Color3.fromRGB(45, 0, 0), bgLighter = Color3.fromRGB(55, 5, 5), border = Color3.fromRGB(150, 30, 30), accent = Color3.fromRGB(255, 60, 60)}},
-	{L("presetBlue"), {bg = Color3.fromRGB(0, 10, 30), bgLight = Color3.fromRGB(0, 15, 45), bgLighter = Color3.fromRGB(5, 20, 55), border = Color3.fromRGB(30, 80, 150), accent = Color3.fromRGB(60, 150, 255)}},
-	{L("presetGreen"), {bg = Color3.fromRGB(0, 20, 10), bgLight = Color3.fromRGB(0, 30, 15), bgLighter = Color3.fromRGB(5, 40, 20), border = Color3.fromRGB(30, 120, 60), accent = Color3.fromRGB(80, 220, 120)}},
-	{L("presetPink"), {bg = Color3.fromRGB(30, 0, 20), bgLight = Color3.fromRGB(45, 0, 30), bgLighter = Color3.fromRGB(55, 5, 40), border = Color3.fromRGB(150, 50, 120), accent = Color3.fromRGB(255, 100, 180)}},
-}
-
-for i, preset in ipairs(presets) do
-	local col = (i - 1) % 3
-	local row = math.floor((i - 1) / 3)
-	createPresetBtn(PresetGrid, preset[1], preset[2], col * 0.333 + (col > 0 and 0.02 or 0), row * 40)
-end
-
--- ============================================================
--- ALT PROFİL ÇUBUĞU (SADECE KAFA GÖSTERİLİR)
+-- ALT PROFİL ÇUBUĞU
 -- ============================================================
 local BottomBar = Instance.new("Frame", MainFrame)
 BottomBar.Size = UDim2.new(1, 0, 0, 50)
@@ -1405,18 +1872,12 @@ BottomStroke.Thickness = 1
 BottomStroke.Transparency = 0.4
 table.insert(themeElements, {obj = BottomStroke, prop = "Color", key = "border"})
 
--- SADECE KAFA (HEADSHOT) GÖSTERİLİR
 local ProfileIcon = Instance.new("ImageLabel", BottomBar)
 ProfileIcon.BackgroundTransparency = 1
 ProfileIcon.Size = UDim2.new(0, 36, 0, 36)
 ProfileIcon.Position = UDim2.new(0, 10, 0.5, -18)
 ProfileIcon.Image = "https://www.roblox.com/headshot-thumbnail/image?userId="..targetUserId.."&width=420&height=420&format=png"
 Instance.new("UICorner", ProfileIcon).CornerRadius = UDim.new(1, 0)
-
-local ProfileStroke = Instance.new("UIStroke", ProfileIcon)
-ProfileStroke.Color = Color3.fromRGB(80, 80, 90)
-ProfileStroke.Thickness = 1.5
-ProfileStroke.Transparency = 0.3
 
 local NameLabel = Instance.new("TextLabel", BottomBar)
 NameLabel.BackgroundTransparency = 1
@@ -1457,6 +1918,383 @@ LangStatus.Text = L("langStatus")
 LangStatus.TextColor3 = Color3.fromRGB(150, 150, 160)
 LangStatus.TextSize = 10
 LangStatus.TextXAlignment = Enum.TextXAlignment.Right
+
+-- ============================================================
+-- YENİ GÖRÜNÜM
+-- ============================================================
+do
+	local PINK = Color3.fromRGB(255, 30, 140)
+	local WHITE = Color3.fromRGB(255, 255, 255)
+
+	local function place(obj, x, y, w, h)
+		obj.Position = UDim2.new(0, x, 0, y)
+		obj.Size = UDim2.new(0, w, 0, h)
+	end
+
+	local function outline(obj, transparency)
+		local st = obj:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke", obj)
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Color = PINK
+		st.Thickness = 1
+		st.Transparency = transparency or 0.35
+		if not obj:FindFirstChildOfClass("UICorner") then
+			Instance.new("UICorner", obj).CornerRadius = UDim.new(0, 8)
+		end
+	end
+
+	TopBar.Size = UDim2.new(1, 0, 0, 94)
+	TopBar.ClipsDescendants = true
+	local banner = TopBar:FindFirstChildOfClass("ImageLabel")
+	if banner then
+		banner.AnchorPoint = Vector2.new(0.5, 0.5)
+		banner.Position = UDim2.new(0.5, 0, 0.5, 0)
+		banner.Size = UDim2.new(0, 480, 0, 270)
+		banner.ScaleType = Enum.ScaleType.Fit
+		local fade = Instance.new("UIGradient", banner)
+		fade.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.15, 0),
+			NumberSequenceKeypoint.new(0.85, 0),
+			NumberSequenceKeypoint.new(1, 1)
+		})
+	end
+	if LOGO_ID ~= "" then
+		local mini = Instance.new("ImageLabel", TopBar)
+		mini.BackgroundTransparency = 1
+		mini.Image = LOGO_ID
+		mini.ZIndex = 4
+		place(mini, 10, 20, 50, 50)
+		Instance.new("UICorner", mini).CornerRadius = UDim.new(1, 0)
+	end
+
+	place(Sidebar, 9, 100, 130, 266)
+	Sidebar.BackgroundTransparency = 1
+	SidebarStroke.Enabled = false
+	for i, btn in ipairs(tabButtons) do
+		place(btn, 0, (i - 1) * 38, 130, 34)
+		btn.Text = "             " .. btn.Text
+		btn.TextXAlignment = Enum.TextXAlignment.Left
+		outline(btn, 0.3)
+	end
+
+	local status = Sidebar:FindFirstChild("StatusBox")
+	if status then
+		outline(status, 0.3)
+		local t = status:FindFirstChildOfClass("TextLabel")
+		if t then
+			t.Text = currentLang == "TR" and "✅  Durum:\nHazır!" or "✅  Status:\nReady!"
+		end
+	end
+
+	place(ContentFrame, 147, 100, 292, 232)
+	ContentFrame.BackgroundColor3 = theme.bg
+	ContentFrame.BackgroundTransparency = 0.25
+	outline(ContentFrame)
+
+	local function section(text, order)
+		local t = Instance.new("TextLabel", MainContent)
+		t.BackgroundTransparency = 1
+		t.Size = UDim2.new(1, -10, 0, 22)
+		t.Font = Enum.Font.GothamBold
+		t.Text = "◆  " .. text
+		t.TextColor3 = WHITE
+		t.TextSize = 15
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.LayoutOrder = order
+	end
+	MainContent:FindFirstChildOfClass("UIListLayout").Padding = UDim.new(0, 5)
+	MainContent.ScrollBarImageColor3 = PINK
+	section("Farm", 1)
+	section(currentLang == "TR" and "Diğer" or "Other", 6)
+
+	local rows = {}
+	for _, child in ipairs(MainContent:GetChildren()) do
+		if child:IsA("Frame") then table.insert(rows, child) end
+	end
+	local order = {2, 3, 7, 8, 4}
+	for i, row in ipairs(rows) do
+		row.LayoutOrder = order[i] or 9
+		row.BackgroundColor3 = theme.bg
+		outline(row, 0.7)
+	end
+	WarningLabel.LayoutOrder = 5
+
+	speedInputFrame.Size = UDim2.new(1, -10, 0, 36)
+	local speedTitle = speedInputFrame:FindFirstChildOfClass("TextLabel")
+	place(speedTitle, 12, 0, 100, 36)
+	speedTitle.TextColor3 = WHITE
+	speedTitle.TextSize = 12
+	speedBox.Position = UDim2.new(1, -58, 0.5, -12)
+	speedBox.Size = UDim2.new(0, 48, 0, 24)
+	outline(speedBox, 0.3)
+	speedBox.TextEditable = false
+	speedBox.Active = false
+	speedBox.Selectable = false
+
+	local hit = Instance.new("TextButton", speedInputFrame)
+	hit.BackgroundTransparency = 1
+	hit.Text = ""
+	hit.Position = UDim2.new(1, -156, 0, 0)
+	hit.Size = UDim2.new(0, 86, 1, 0)
+
+	local track = Instance.new("Frame", hit)
+	track.BorderSizePixel = 0
+	track.BackgroundColor3 = Color3.fromRGB(70, 20, 45)
+	track.Position = UDim2.new(0, 8, 0.5, -3)
+	track.Size = UDim2.new(1, -16, 0, 6)
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame", track)
+	fill.BorderSizePixel = 0
+	fill.BackgroundColor3 = PINK
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("Frame", track)
+	knob.BorderSizePixel = 0
+	knob.BackgroundColor3 = WHITE
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Size = UDim2.new(0, 14, 0, 14)
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local function showSpeed()
+		local alpha = farmSpeed - 20
+		fill.Size = UDim2.new(alpha, 0, 1, 0)
+		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+		speedBox.Text = tostring(farmSpeed)
+	end
+	showSpeed()
+
+	local sliding = false
+	local function setFromX(x)
+		local alpha = (x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1)
+		farmSpeed = alpha >= 0.5 and 21 or 20
+		showSpeed()
+	end
+
+	local function isPress(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+
+	hit.InputBegan:Connect(function(input)
+		if isPress(input) then
+			sliding = true
+			MainContent.ScrollingEnabled = false
+			setFromX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			setFromX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if sliding and isPress(input) then
+			sliding = false
+			MainContent.ScrollingEnabled = true
+			saveSettings()
+		end
+	end)
+
+	local panel = MainFrame:FindFirstChild("LogoPanel")
+	if panel then
+		place(panel, 447, 100, 204, 232)
+		panel.BackgroundTransparency = 0.35
+		outline(panel)
+		local logo = panel:FindFirstChildOfClass("ImageLabel")
+		if logo then
+			place(logo, 6, 20, 192, 192)
+			logo.ScaleType = Enum.ScaleType.Fit
+		end
+		local credit = panel:FindFirstChildOfClass("TextLabel")
+		if credit and logo then
+			credit.Parent = MainFrame
+			place(credit, 447, 338, 204, 30)
+			credit.Text = "HEXY Script | MM2"
+			credit.TextColor3 = WHITE
+		end
+	end
+
+	place(BottomBar, 147, 337, 292, 32)
+	BottomFix.Visible = false
+	outline(BottomBar, 0.6)
+	place(ProfileIcon, 4, 3, 26, 26)
+	place(NameLabel, 36, 2, 160, 14)
+	place(CoinLabel, 36, 16, 160, 14)
+	place(TimeLabel, 202, 9, 82, 14)
+	LangStatus.Visible = false
+end
+
+-- ============================================================
+-- MENÜ AÇMA/KAPAMA ANİMASYONLARI
+-- ============================================================
+local menuAnimationToken = 0
+local menuScale = MainFrame:FindFirstChild("MenuScale")
+local finalTopBarPosition = TopBar.Position
+local finalSidebarPosition = Sidebar.Position
+local finalContentPosition = ContentFrame.Position
+local finalBottomPosition = BottomBar.Position
+
+setMenuVisible = function(visible)
+	if visible == isVisible and ((visible and MainFrame.Visible) or not visible) then return end
+	menuAnimationToken += 1
+	local token = menuAnimationToken
+	isVisible = visible
+	local targetScale = MENU_SIZE
+	local camera = Workspace.CurrentCamera
+	if camera then
+		local viewport = camera.ViewportSize
+		targetScale = math.min(targetScale, (viewport.X - 20) / 660, (viewport.Y - 20) / 374)
+	end
+	targetScale = math.max(0.4, targetScale)
+
+	if not menuScale then
+		menuScale = MainFrame:FindFirstChild("MenuScale") or Instance.new("UIScale", MainFrame)
+		menuScale.Name = "MenuScale"
+	end
+
+	if not menuAnimationsEnabled then
+		MainFrame.Visible = visible
+		menuScale.Scale = targetScale
+		MainFrame.BackgroundTransparency = theme.transparency
+		MainStroke.Transparency = 0.3
+		TopBar.Position = finalTopBarPosition
+		Sidebar.Position = finalSidebarPosition
+		ContentFrame.Position = finalContentPosition
+		BottomBar.Position = finalBottomPosition
+		return
+	end
+
+	local info = TweenInfo.new(0.24, Enum.EasingStyle.Quart, visible and Enum.EasingDirection.Out or Enum.EasingDirection.In)
+	if visible then
+		MainFrame.Visible = true
+		menuScale.Scale = targetScale * 0.88
+		MainFrame.BackgroundTransparency = math.min(1, theme.transparency + 0.35)
+		MainStroke.Transparency = 0.85
+		TopBar.Position = finalTopBarPosition + UDim2.new(0, 0, 0, -8)
+		Sidebar.Position = finalSidebarPosition + UDim2.new(0, -8, 0, 0)
+		ContentFrame.Position = finalContentPosition + UDim2.new(0, 8, 0, 0)
+		BottomBar.Position = finalBottomPosition + UDim2.new(0, 0, 0, 8)
+
+		TweenService:Create(menuScale, info, {Scale = targetScale}):Play()
+		TweenService:Create(MainFrame, info, {BackgroundTransparency = theme.transparency}):Play()
+		TweenService:Create(MainStroke, info, {Transparency = 0.3}):Play()
+		TweenService:Create(TopBar, info, {Position = finalTopBarPosition}):Play()
+		task.delay(0.045, function()
+			if token ~= menuAnimationToken then return end
+			TweenService:Create(Sidebar, info, {Position = finalSidebarPosition}):Play()
+		end)
+		task.delay(0.085, function()
+			if token ~= menuAnimationToken then return end
+			TweenService:Create(ContentFrame, info, {Position = finalContentPosition}):Play()
+			TweenService:Create(BottomBar, info, {Position = finalBottomPosition}):Play()
+		end)
+	else
+		local closeInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		TweenService:Create(menuScale, closeInfo, {Scale = targetScale * 0.9}):Play()
+		TweenService:Create(MainFrame, closeInfo, {BackgroundTransparency = math.min(1, theme.transparency + 0.35)}):Play()
+		TweenService:Create(MainStroke, closeInfo, {Transparency = 0.9}):Play()
+		task.delay(0.19, function()
+			if token ~= menuAnimationToken then return end
+			MainFrame.Visible = false
+			menuScale.Scale = targetScale
+			MainFrame.BackgroundTransparency = theme.transparency
+			MainStroke.Transparency = 0.3
+			TopBar.Position = finalTopBarPosition
+			Sidebar.Position = finalSidebarPosition
+			ContentFrame.Position = finalContentPosition
+			BottomBar.Position = finalBottomPosition
+		end)
+	end
+end
+
+-- ============================================================
+-- İSİM SANSÜRLEME
+-- ============================================================
+do
+	NameLabel.Size = UDim2.new(0, 112, 0, 14)
+	NameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local check = Instance.new("TextButton", BottomBar)
+	check.Position = UDim2.new(0, 154, 0, 1)
+	check.Size = UDim2.new(0, 16, 0, 16)
+	check.BorderSizePixel = 0
+	check.Font = Enum.Font.GothamBold
+	check.TextSize = 13
+	check.TextColor3 = Color3.fromRGB(255, 255, 255)
+	Instance.new("UICorner", check).CornerRadius = UDim.new(0, 4)
+	local st = Instance.new("UIStroke", check)
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.Color = Color3.fromRGB(255, 30, 140)
+
+	local hidden = savedToggleStates.HideName == true
+	local function show()
+		NameLabel.Text = hidden and "********" or targetUserName
+		check.Text = hidden and "✓" or ""
+		check.BackgroundColor3 = hidden and theme.accent or theme.bg
+	end
+	show()
+
+	check.Activated:Connect(function()
+		hidden = not hidden
+		savedToggleStates.HideName = hidden
+		show()
+		saveSettings()
+	end)
+end
+
+-- ============================================================
+-- BOYUTLANDIRMA
+-- ============================================================
+do
+	local scale = MainFrame:FindFirstChild("MenuScale") or Instance.new("UIScale", MainFrame)
+
+	local grip = Instance.new("TextButton", MainFrame)
+	grip.Name = "ResizeGrip"
+	grip.AnchorPoint = Vector2.new(1, 1)
+	grip.Position = UDim2.new(1, -2, 1, -2)
+	grip.Size = UDim2.new(0, 22, 0, 22)
+	grip.BackgroundTransparency = 1
+	grip.Text = "◢"
+	grip.TextColor3 = Color3.fromRGB(255, 30, 140)
+	grip.TextSize = 16
+	grip.Font = Enum.Font.GothamBold
+	grip.ZIndex = 30
+
+	local resizing = false
+	local startPoint, startScale
+
+	grip.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			resizing = true
+			startPoint = input.Position
+			startScale = scale.Scale
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if not resizing then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		local delta = input.Position - startPoint
+		local maxSize = 1.6
+		local camera = Workspace.CurrentCamera
+		if camera then
+			local vp = camera.ViewportSize
+			maxSize = math.min(maxSize, (vp.X - 20) / 660, (vp.Y - 20) / 374)
+		end
+		local wanted = startScale + delta.X / 660 + delta.Y / 374
+		MENU_SIZE = math.min(math.max(wanted, 0.6), maxSize)
+		scale.Scale = MENU_SIZE
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if resizing and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+			resizing = false
+			saveSettings()
+		end
+	end)
+end
 
 -- ============================================================
 -- SÜRE & WEBHOOK SAYAÇ DÖNGÜLERİ
@@ -1546,6 +2384,17 @@ local function get_nearest_coin()
 	return closest, dist
 end
 
+local logoUrlCache = nil
+local function getLogoUrl()
+	if logoUrlCache then return logoUrlCache end
+	pcall(function()
+		local assetId = LOGO_ID:match("%d+")
+		local raw = game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=" .. assetId .. "&size=420x420&format=Png")
+		logoUrlCache = HttpService:JSONDecode(raw).data[1].imageUrl
+	end)
+	return logoUrlCache
+end
+
 local function sendEnhancedWebhook()
 	if webhookURL == "" or not webhookURL:find("discord") then return end
 	local diff = os.difftime(os.time(), startTime)
@@ -1553,24 +2402,31 @@ local function sendEnhancedWebhook()
 	local m = math.floor((diff % 3600) / 60)
 	local s = diff % 60
 	local perHour = (diff > 0) and math.floor((totalCoins / (diff / 3600))) or 0
-	local characterImg = "https://www.roblox.com/avatar-thumbnail/image?userId="..targetUserId.."&width=420&height=420&format=png"
-	
+	local logoUrl = getLogoUrl()
+	local tr = currentLang == "TR"
+	local shownName = savedToggleStates.HideName and "********" or targetUserName
+
+	local embed = {
+		["title"] = "HEXY  •  MM2",
+		["description"] = tr and "> Çanta doldu, farm devam ediyor." or "> Bag full, still farming.",
+		["color"] = 16719500,
+		["fields"] = {
+			{["name"] = tr and "👤 Oyuncu" or "👤 Player", ["value"] = "`" .. shownName .. "`", ["inline"] = true},
+			{["name"] = "🪙 Coin", ["value"] = "`" .. totalCoins .. "`", ["inline"] = true},
+			{["name"] = "\u{200B}", ["value"] = "\u{200B}", ["inline"] = true},
+			{["name"] = tr and "⏳ Süre" or "⏳ Time", ["value"] = "`" .. string.format("%02d:%02d:%02d", h, m, s) .. "`", ["inline"] = true},
+			{["name"] = tr and "📈 Saatlik" or "📈 Per Hour", ["value"] = "`" .. perHour .. "`", ["inline"] = true},
+			{["name"] = "\u{200B}", ["value"] = "\u{200B}", ["inline"] = true}
+		},
+		["footer"] = {["text"] = "HEXY Script | MM2", ["icon_url"] = logoUrl},
+		["timestamp"] = os.date("!%Y-%m-%dT%H:%M:%SZ")
+	}
+	if logoUrl then embed["thumbnail"] = {["url"] = logoUrl} end
+
 	local data = {
-		["username"] = "MM2 Farm Hub",
-		["avatar_url"] = characterImg,
-		["embeds"] = {{
-			["title"] = "🚀 MM2 Farm Raporu (HEXY Hub)",
-			["description"] = "**Durum / Status:** Farm Devam Ediyor / Running...",
-			["color"] = 14513407,
-			["thumbnail"] = {["url"] = characterImg},
-			["fields"] = {
-				{["name"] = "👤 Oyuncu / Player", ["value"] = "```" .. targetUserName .. "```", ["inline"] = true},
-				{["name"] = "⏳ Süre / Time", ["value"] = "```" .. string.format("%02d:%02d:%02d", h, m, s) .. "```", ["inline"] = true},
-				{["name"] = "🪙 Coin", ["value"] = "```" .. totalCoins .. "```", ["inline"] = true},
-				{["name"] = "📈 Hız / Speed", ["value"] = "```" .. perHour .. " / Saat-Hour```", ["inline"] = true}
-			},
-			["footer"] = { ["text"] = "MM2 Farm Hub - Auto Language Support", ["icon_url"] = characterImg }
-		}}
+		["username"] = "HEXY",
+		["avatar_url"] = logoUrl,
+		["embeds"] = {embed}
 	}
 	
 	local request = (syn and syn.request) or (http and http.request) or http_request or request
@@ -1587,9 +2443,9 @@ local function sendEnhancedWebhook()
 	lastWebhook = os.time()
 end
 
-local RoundStart = ReplicatedStorage.Remotes.Gameplay.RoundStart
-local RoundEnd = ReplicatedStorage.Remotes.Gameplay.RoundEndFade
-local CoinCollected = ReplicatedStorage.Remotes.Gameplay.CoinCollected
+local RoundStart = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Gameplay"):WaitForChild("RoundStart")
+local RoundEnd = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Gameplay"):WaitForChild("RoundEndFade")
+local CoinCollected = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Gameplay"):WaitForChild("CoinCollected")
 
 local function beginRound()
 	if getgenv()[sessionKey] ~= mySession or roundActive then return end
@@ -1603,20 +2459,16 @@ local function beginRound()
 	isDead = false
 	bag_full = false
 	farming = false
-	safeUndergroundActive = false
-	safeUndergroundTarget = nil
 	collectedCoins = {}
 
 	task.spawn(function()
-		-- RoundStart can arrive before the server teleports the character.
-		-- Wait for a real position change; never guess and teleport from the lobby.
 		local deadline = os.clock() + 12
 		local spawnCFrame = nil
 		while os.clock() < deadline do
 			if getgenv()[sessionKey] ~= mySession or thisRoundToken ~= safeMoveToken or not roundActive or isDead then return end
 			local root = getHRP()
 			if root and root.Parent and baseline and (root.Position - baseline).Magnitude >= 12 then
-				task.wait(0.25) -- let the server finish the map spawn/teleport
+				task.wait(0.25)
 				root = getHRP()
 				if root and root.Parent and (root.Position - baseline).Magnitude >= 12 then
 					spawnCFrame = root.CFrame
@@ -1628,49 +2480,27 @@ local function beginRound()
 
 		if getgenv()[sessionKey] ~= mySession or thisRoundToken ~= safeMoveToken or not roundActive or isDead then return end
 		if not spawnCFrame then
-			-- Safe failure: don't send the character below an unverified (possibly lobby) position.
-			warn("HEXY: Round spawn was not verified; skipped underground teleport.")
-			safeUndergroundActive = false
+			warn("HEXY: Round spawn was not verified; skipped round setup.")
 			farming = false
-			if not noclipEnabled then stopStabilization() end
 			return
 		end
 
 		start_position = spawnCFrame
 		local root = getHRP()
-		if undergroundMode and not autoFarmEnabled then
-			-- Underground Mode is for AFK waiting only. Farming starts at the real map spawn.
-			safeUndergroundActive = true
-			safeUndergroundTarget = spawnCFrame + Vector3.new(0, -31, 0)
-			local target = safeUndergroundTarget
-			if root then
-				disableCharacterCollisions(LocalPlayer.Character)
-				root.CFrame = target
-				root.Anchored = true
-				zeroCharacterVelocity(root, LocalPlayer.Character)
-			end
-			startStabilization()
+		restoreCharacterCollisions()
+		if root then
+			root.Anchored = false
+			root.CFrame = spawnCFrame
+		end
+		if autoFarmEnabled then
+			farming = true
+			prepareFarmCharacter()
 		else
-			safeUndergroundActive = false
-			safeUndergroundTarget = nil
-			restoreCharacterCollisions()
-			if root then
-				root.Anchored = false
-				root.CFrame = spawnCFrame
-			end
-			if autoFarmEnabled then
-				farming = true
-				unStabilizeCharacter()
-				if not noclipEnabled then stopStabilization() end
-			else
-				farming = false
-				if not noclipEnabled then stopStabilization() end
-			end
+			farming = false
 		end
 	end)
 end
 
--- Only this authoritative event starts the round; map/coin objects alone do not.
 RoundStart.OnClientEvent:Connect(beginRound)
 
 RoundEnd.OnClientEvent:Connect(function()
@@ -1678,13 +2508,11 @@ RoundEnd.OnClientEvent:Connect(function()
 	safeMoveToken += 1
 	roundActive = false
 	farming = false
-	safeUndergroundActive = false
+    if activeFarmTween then pcall(function() activeFarmTween:Cancel() end) activeFarmTween = nil end
 	local hrp = getHRP()
 	if hrp then hrp.Anchored = false end
-	safeUndergroundTarget = nil
 	start_position = nil
 	restoreCharacterCollisions()
-	if not noclipEnabled then stopStabilization() end
 end)
 
 LocalPlayer.CharacterAdded:Connect(function(newChar)
@@ -1699,44 +2527,26 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 			isDead = true
 			farming = false
 			bag_full = false
-			safeUndergroundActive = false
 			local deadHRP = getHRP()
 			if deadHRP then deadHRP.Anchored = false end
-			safeUndergroundTarget = nil
 			restoreCharacterCollisions()
-			if not noclipEnabled then stopStabilization() end
 		end)
 	end
-	-- CharacterAdded may happen during a round; use this character's own spawn, never a stale lobby/map CFrame.
 	if roundActive and start_position then
 		task.delay(0.4, function()
 			if getgenv()[sessionKey] ~= mySession or not roundActive or isDead then return end
 			local root = getHRP()
 			if not root then return end
 			start_position = root.CFrame
-			if undergroundMode and not autoFarmEnabled then
-				safeUndergroundTarget = start_position + Vector3.new(0, -31, 0)
-				safeUndergroundActive = true
-				disableCharacterCollisions(LocalPlayer.Character)
-				root.CFrame = safeUndergroundTarget
-				root.Anchored = true
-				zeroCharacterVelocity(root, LocalPlayer.Character)
-				startStabilization()
-			elseif autoFarmEnabled then
-				safeUndergroundActive = false
-				safeUndergroundTarget = nil
+			if autoFarmEnabled then
 				root.Anchored = false
 				restoreCharacterCollisions()
 				farming = true
-				unStabilizeCharacter()
-				if not noclipEnabled then stopStabilization() end
+				prepareFarmCharacter()
 			else
-				safeUndergroundActive = false
-				safeUndergroundTarget = nil
 				farming = false
 				root.Anchored = false
 				restoreCharacterCollisions()
-				if not noclipEnabled then stopStabilization() end
 			end
 		end)
 	end
@@ -1751,12 +2561,9 @@ local function hookCurrentCharacterDeath()
 			isDead = true
 			farming = false
 			bag_full = false
-			safeUndergroundActive = false
 			local deadHRP = getHRP()
 			if deadHRP then deadHRP.Anchored = false end
-			safeUndergroundTarget = nil
 			restoreCharacterCollisions()
-			if not noclipEnabled then stopStabilization() end
 		end)
 	end
 end
@@ -1793,7 +2600,7 @@ CoinCollected.OnClientEvent:Connect(function(_, current, max)
 end)
 
 local function tweenTo(hrp, targetPos)
-	if getgenv()[sessionKey] ~= mySession or not hrp or not hrp.Parent or bag_full or not roundActive or not start_position then return false end
+	if getgenv()[sessionKey] ~= mySession or not autoFarmEnabled or not farming or not hrp or not hrp.Parent or bag_full or not roundActive or not start_position then return false end
 	
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.AssemblyAngularVelocity = Vector3.zero
@@ -1804,18 +2611,21 @@ local function tweenTo(hrp, targetPos)
 	local duration = distance / farmSpeed
 	if duration < 0.03 then duration = 0.03 end
 	
-	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos)})
+	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos) * CFrame.Angles(math.rad(90), 0, 0)})
+    activeFarmTween = tween
 	tween:Play()
 	
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
-		if getgenv()[sessionKey] ~= mySession or not roundActive or not hrp or not hrp.Parent or bag_full then
+		if getgenv()[sessionKey] ~= mySession or not autoFarmEnabled or not farming or not roundActive or not hrp or not hrp.Parent or bag_full then
 			tween:Cancel()
+            if activeFarmTween == tween then activeFarmTween = nil end
 			return false
 		end
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.AssemblyAngularVelocity = Vector3.zero
 		task.wait()
 	end
+    if activeFarmTween == tween then activeFarmTween = nil end
 	return true
 end
 
@@ -1831,8 +2641,6 @@ task.spawn(function()
 			if hrp and hrp.Parent then
 				local coin, dist = get_nearest_coin()
 				if coin then
-					-- Aim a little farther below the coin center.
-					-- Keep the offset modest because too much separation can prevent touch registration.
 					local coinTarget = coin.Position - Vector3.new(0, 3.0, 0)
 					if tweenTo(hrp, coinTarget) then
 						if firetouchinterest then
@@ -1840,8 +2648,6 @@ task.spawn(function()
 							task.wait(0.05)
 							pcall(function() firetouchinterest(hrp, coin, 1) end)
 						end
-						-- Do not move the coin itself or claim a remote/nonexistent collection.
-						-- Briefly debounce attempted touch, then retry if it remains.
 						if coin.Parent and roundActive then
 							collectedCoins[coin] = tick()
 						end
@@ -1857,8 +2663,6 @@ end)
 -- ============================================================
 -- DELTA SIMGESININ ALTINDA MENU AC/KAPA BUTONU
 -- ============================================================
--- Separate CoreGui overlay so the button can sit below Delta's floating icon,
--- rather than inheriting the game's topbar layout in the upper-right corner.
 local ToggleGui = Instance.new("ScreenGui")
 ToggleGui.Name = "HexyToggleGui"
 ToggleGui.ResetOnSpawn = false
@@ -1867,14 +2671,13 @@ ToggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 ToggleGui.DisplayOrder = 10000
 ToggleGui.Parent = CoreGui
 
-local buttonSize = 42
+local buttonSize = 50
 local ToggleButton = Instance.new("TextButton")
 ToggleButton.Name = "MenuToggleButton"
 ToggleButton.Parent = ToggleGui
 ToggleButton.Size = UDim2.new(0, buttonSize, 0, buttonSize)
--- Top-left, a little below the usual Delta floating control.
 ToggleButton.Position = UDim2.new(0, 12, 0, 76)
-ToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+ToggleButton.BackgroundColor3 = Color3.fromRGB(36, 10, 24)
 ToggleButton.BackgroundTransparency = 0.12
 ToggleButton.Text = ""
 ToggleButton.AutoButtonColor = false
@@ -1885,7 +2688,7 @@ ToggleButton.ZIndex = 100
 Instance.new("UICorner", ToggleButton).CornerRadius = UDim.new(1, 0)
 
 local BtnStroke = Instance.new("UIStroke", ToggleButton)
-BtnStroke.Color = Color3.fromRGB(80, 80, 90)
+BtnStroke.Color = Color3.fromRGB(150, 25, 90)
 BtnStroke.Thickness = 1.5
 BtnStroke.Transparency = 0.4
 
@@ -1893,17 +2696,37 @@ local ToggleIcon = Instance.new("ImageLabel", ToggleButton)
 ToggleIcon.BackgroundTransparency = 1
 ToggleIcon.Size = UDim2.new(0, buttonSize - 12, 0, buttonSize - 12)
 ToggleIcon.Position = UDim2.new(0.5, -(buttonSize - 12)/2, 0.5, -(buttonSize - 12)/2)
-ToggleIcon.Image = "rbxassetid://84253690012752"
+ToggleIcon.Image = TOGGLE_ID
+Instance.new("UICorner", ToggleIcon).CornerRadius = UDim.new(1, 0)
+if TOGGLE_ID == "" then
+	ToggleButton.Text = "H"
+	ToggleButton.Font = Enum.Font.Antique
+	ToggleButton.TextSize = 34
+	ToggleButton.TextColor3 = Color3.fromRGB(255, 90, 180)
+end
 ToggleIcon.Active = false
 ToggleIcon.ZIndex = ToggleButton.ZIndex + 1
+ToggleButton.MouseEnter:Connect(function()
+    if hoverAnimationsEnabled then
+        TweenService:Create(ToggleButton, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            BackgroundColor3 = Color3.fromRGB(70, 12, 45)
+        }):Play()
+    end
+end)
+ToggleButton.MouseLeave:Connect(function()
+    if hoverAnimationsEnabled then
+        TweenService:Create(ToggleButton, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            BackgroundColor3 = Color3.fromRGB(36, 10, 24)
+        }):Play()
+    end
+end)
 
 isVisible = false
 MainFrame.Visible = false
 
-task.delay(2.2, function()
+task.delay(INTRO_TIME, function()
     if ToggleGui.Parent then
-        isVisible = true
-        MainFrame.Visible = true
+        setMenuVisible(true)
     end
 end)
 
@@ -1913,13 +2736,13 @@ task.spawn(function()
         if getgenv()[sessionKey] ~= mySession then break end
         if isVisible then
             local t1 = TweenService:Create(BtnStroke, TweenInfo.new(0.4), {
-                Color = Color3.fromRGB(200, 200, 255), Transparency = 0
+                Color = Color3.fromRGB(255, 90, 180), Transparency = 0
             })
             t1:Play()
             t1.Completed:Wait()
             if getgenv()[sessionKey] ~= mySession or not isVisible then break end
             local t2 = TweenService:Create(BtnStroke, TweenInfo.new(0.4), {
-                Color = Color3.fromRGB(80, 80, 90), Transparency = 0.4
+                Color = Color3.fromRGB(150, 25, 90), Transparency = 0.4
             })
             t2:Play()
             t2.Completed:Wait()
@@ -1930,9 +2753,20 @@ task.spawn(function()
 end)
 
 local function toggleMenu()
-    isVisible = not isVisible
-    MainFrame.Visible = isVisible
+    setMenuVisible(not isVisible)
+    if menuAnimationsEnabled then
+        local pulse = TweenService:Create(ToggleButton, TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Size = UDim2.new(0, buttonSize + 5, 0, buttonSize + 5)
+        })
+        pulse:Play()
+        pulse.Completed:Connect(function()
+            if ToggleButton.Parent then
+                TweenService:Create(ToggleButton, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                    Size = UDim2.new(0, buttonSize, 0, buttonSize)
+                }):Play()
+            end
+        end)
+    end
 end
 
--- Click/tap the HEXY icon below Delta to open or close the menu.
 ToggleButton.Activated:Connect(toggleMenu)
