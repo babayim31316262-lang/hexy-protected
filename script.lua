@@ -1204,6 +1204,7 @@ local function startSequentialFling()
 			index += 1
 
 			local perTargetDeadline = os.clock() + 1.35
+			local spinPhase = 0
 			while flingLoopActive and myToken == flingToken and os.clock() < perTargetDeadline do
 				if not targetPlayer or targetPlayer.Parent ~= Players then break end
 				local tChar = targetPlayer.Character
@@ -1220,20 +1221,23 @@ local function startSequentialFling()
 					continue
 				end
 
-				-- Seni uçurmamak için: çarpışmaları kapat, PlatformStand aç, pozisyonu hedefte tut
+				spinPhase += 0.65
 				disableCharacterCollisions(myChar)
-				myHum.PlatformStand = true
+				myHRP.CanCollide = true
+				myHum.PlatformStand = false
 				myHum.AutoRotate = false
 				myHRP.Anchored = false
 
-				local predPos = tHRP.Position + (tHRP.AssemblyLinearVelocity * 0.06)
-				local lockCF = CFrame.new(predPos)
+				local orbitOffset = Vector3.new(math.cos(spinPhase) * 1.4, 0, math.sin(spinPhase) * 1.4)
+				local predPos = tHRP.Position + (tHRP.AssemblyLinearVelocity * 0.08) + orbitOffset
+				local dir = (tHRP.Position - myHRP.Position)
+				local flingDir = dir.Magnitude > 0.01 and dir.Unit or Vector3.new(0, 0, -1)
+				local lockCF = CFrame.lookAt(predPos, tHRP.Position) * CFrame.Angles(0, spinPhase * 3, 0)
 
 				pcall(function()
 					myHRP.CFrame = lockCF
-					-- Doğrusal hızı sıfır tut (seni fırlatmaz), sadece yüksek açısal hız ver
-					myHRP.AssemblyLinearVelocity = Vector3.zero
-					myHRP.Velocity = Vector3.zero
+					myHRP.AssemblyLinearVelocity = (flingDir * 260) + Vector3.new(0, 140, 0)
+					myHRP.Velocity = myHRP.AssemblyLinearVelocity
 					myHRP.AssemblyAngularVelocity = Vector3.new(0, 99999, 0)
 					myHRP.RotVelocity = Vector3.new(0, 99999, 0)
 				end)
@@ -1242,9 +1246,8 @@ local function startSequentialFling()
 				if not flingLoopActive or myToken ~= flingToken then break end
 
 				pcall(function()
-					myHRP.CFrame = lockCF
-					myHRP.AssemblyLinearVelocity = Vector3.zero
-					myHRP.Velocity = Vector3.zero
+					myHRP.AssemblyLinearVelocity = (-flingDir * 180) + Vector3.new(0, 90, 0)
+					myHRP.Velocity = myHRP.AssemblyLinearVelocity
 					myHRP.AssemblyAngularVelocity = Vector3.new(99999, 99999, 99999)
 					myHRP.RotVelocity = Vector3.new(99999, 99999, 99999)
 				end)
@@ -1253,7 +1256,7 @@ local function startSequentialFling()
 				if not flingLoopActive or myToken ~= flingToken then break end
 
 				pcall(function()
-					myHRP.CFrame = lockCF
+					myHRP.CFrame = CFrame.new(tHRP.Position + Vector3.new(0, 0.2, 0))
 					myHRP.AssemblyLinearVelocity = Vector3.zero
 					myHRP.Velocity = Vector3.zero
 				end)
