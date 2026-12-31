@@ -303,6 +303,30 @@ local function getHumanoid()
 	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
+local function restoreHumanoidMovement(hum)
+	if not hum or hum.Health <= 0 then return end
+	hum.PlatformStand = false
+	hum.Sit = false
+	hum.AutoRotate = true
+	hum.WalkSpeed = 16
+	if hum.UseJumpPower then
+		hum.JumpPower = 50
+	else
+		hum.JumpHeight = 7.2
+	end
+	local state = hum:GetState()
+	if state == Enum.HumanoidStateType.Physics
+		or state == Enum.HumanoidStateType.Ragdoll
+		or state == Enum.HumanoidStateType.FallingDown then
+		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		task.defer(function()
+			if hum and hum.Parent and hum.Health > 0 then
+				hum:ChangeState(Enum.HumanoidStateType.Running)
+			end
+		end)
+	end
+end
+
 local originalCollision = {}
 local function disableCharacterCollisions(char)
 	if not char then return end
@@ -358,12 +382,8 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 			return
 		end
 	end
-	if farming or resetting then
-		if hrp then hrp.Anchored = false end
-		if char then disableCharacterCollisions(char) end
-		return
-	end
-	-- AutoFarm kapaliyken yer alti sabitleme dongusune kesinlikle girme.
+	-- AutoFarm kapaliyken farming/resetting bayraklari takili kalsa bile
+	-- karakterin hareketini geri yukle ve yer alti sabitlemesine girme.
 	if not autoFarmEnabled then
 		if hrp then
 			hrp.Anchored = false
@@ -371,13 +391,12 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 			hrp.AssemblyAngularVelocity = Vector3.zero
 		end
 		restoreCharacterCollisions()
-		if hum and hum.Health > 0 then
-			hum.AutoRotate = true
-			hum.WalkSpeed = 16
-			hum.JumpPower = 50
-			hum.PlatformStand = false
-			hum.Sit = false
-		end
+		restoreHumanoidMovement(hum)
+		return
+	end
+	if farming or resetting then
+		if hrp then hrp.Anchored = false end
+		if char then disableCharacterCollisions(char) end
 		return
 	end
 
@@ -409,12 +428,7 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 end)
 
 local function unStabilizeCharacter()
-	local hum = getHumanoid()
-	if not hum then return end
-	hum.AutoRotate = true
-	hum.WalkSpeed = 16
-	hum.JumpPower = 50
-	hum.PlatformStand = false
+	restoreHumanoidMovement(getHumanoid())
 end
 
 local function prepareFarmCharacter()
@@ -1041,12 +1055,7 @@ stopFollowButton.MouseButton1Click:Connect(function()
     followStatus.Text = currentLang == "TR" and "Takip: Kapalı" or "Follow: Off"
     local character = LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if humanoid then
-        humanoid.PlatformStand = false
-        humanoid.AutoRotate = true
-        humanoid.WalkSpeed = 16
-        humanoid.JumpPower = 50
-    end
+    restoreHumanoidMovement(humanoid)
 end)
 
 local function setPlayerSelected(player, shouldSelect, button)
@@ -1633,13 +1642,7 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 		end
 
 		restoreCharacterCollisions()
-		if hum and hum.Health > 0 then
-			hum.AutoRotate = true
-			hum.WalkSpeed = 16
-			hum.JumpPower = 50
-			hum.PlatformStand = false
-			hum.Sit = false
-		end
+		restoreHumanoidMovement(hum)
 	end
 end)
 
