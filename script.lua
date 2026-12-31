@@ -363,6 +363,29 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 		if char then disableCharacterCollisions(char) end
 		return
 	end
+
+	-- AutoFarm kapaliyken yer alti sabitlemesini tamamen birak ve karakteri zemine al.
+	if not autoFarmEnabled then
+		if not char or not hrp or not hum or hum.Health <= 0 then return end
+		local releaseParams = RaycastParams.new()
+		releaseParams.FilterType = Enum.RaycastFilterType.Exclude
+		releaseParams.FilterDescendantsInstances = {char}
+		releaseParams.IgnoreWater = true
+		local ground = Workspace:Raycast(hrp.Position + Vector3.new(0, 80, 0), Vector3.new(0, -160, 0), releaseParams)
+		hrP = hrp
+		if ground then
+			hrp.CFrame = CFrame.new(hrp.Position.X, ground.Position.Y + 3, hrp.Position.Z)
+		end
+		hrp.Anchored = false
+		restoreCharacterCollisions()
+		hum.AutoRotate = true
+		hum.WalkSpeed = 16
+		hum.JumpPower = 50
+		hum.PlatformStand = false
+		hum.Sit = false
+		return
+	end
+
 	if not char or not hrp or not hum or hum.Health <= 0 then return end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -1600,6 +1623,17 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 		if farming then prepareFarmCharacter() end
 	else
 		farming = false
+		local root = getHRP()
+		local hum = getHumanoid()
+		if root then root.Anchored = false end
+		restoreCharacterCollisions()
+		if hum then
+			hum.AutoRotate = true
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+			hum.PlatformStand = false
+			hum.Sit = false
+		end
 	end
 end)
 
