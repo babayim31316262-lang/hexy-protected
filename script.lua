@@ -385,13 +385,14 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 	-- AutoFarm kapaliyken farming/resetting bayraklari takili kalsa bile
 	-- karakterin hareketini geri yukle ve yer alti sabitlemesine girme.
 	if not autoFarmEnabled then
-		if hrp then
+		-- AutoFarm kapaliyken her Heartbeat'te hizi sifirlamak yurume/ziplama
+		-- girdisini oldurur. Yalnizca takili Anchor/collision durumunu temizle.
+		if hrp and hrp.Anchored then
 			hrp.Anchored = false
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
 		end
-		restoreCharacterCollisions()
-		restoreHumanoidMovement(hum)
+		if next(originalCollision) ~= nil then
+			restoreCharacterCollisions()
+		end
 		return
 	end
 	if farming or resetting then
