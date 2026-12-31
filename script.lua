@@ -146,6 +146,7 @@ local lastLobbyPosition = nil
 local autoSaveEnabled = true
 local savedToggleStates = {}
 local start_position
+local activeFarmTween = nil
 
 -- // Fling Değişkenleri
 local flingLoopActive = false
@@ -314,17 +315,21 @@ local function restoreHumanoidMovement(hum)
 	else
 		hum.JumpHeight = 7.2
 	end
-	local state = hum:GetState()
-	if state == Enum.HumanoidStateType.Physics
-		or state == Enum.HumanoidStateType.Ragdoll
-		or state == Enum.HumanoidStateType.FallingDown then
-		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-		task.defer(function()
-			if hum and hum.Parent and hum.Health > 0 then
-				hum:ChangeState(Enum.HumanoidStateType.Running)
-			end
-		end)
-	end
+	pcall(function()
+		hum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+		hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+		hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+		local state = hum:GetState()
+		if state == Enum.HumanoidStateType.PlatformStanding
+			or state == Enum.HumanoidStateType.Physics
+			or state == Enum.HumanoidStateType.Ragdoll
+			or state == Enum.HumanoidStateType.FallingDown then
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		else
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+	end)
 end
 
 local originalCollision = {}
@@ -1628,6 +1633,10 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 		if farming then prepareFarmCharacter() end
 	else
 		farming = false
+		if activeFarmTween then
+			pcall(function() activeFarmTween:Cancel() end)
+			activeFarmTween = nil
+		end
 		local char = LocalPlayer.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -2776,18 +2785,21 @@ local function tweenTo(hrp, targetPos)
 	if duration < 0.03 then duration = 0.03 end
 	
 	local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos) * CFrame.Angles(math.rad(90), 0, 0)})
+	activeFarmTween = tween
 	tween:Play()
 	
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
-		if getgenv()[sessionKey] ~= mySession or not roundActive or not hrp or not hrp.Parent or bag_full or flingLoopActive then
+		if getgenv()[sessionKey] ~= mySession or not autoFarmEnabled or not farming or not roundActive or not hrp or not hrp.Parent or bag_full or flingLoopActive then
 			tween:Cancel()
+			if activeFarmTween == tween then activeFarmTween = nil end
 			return false
 		end
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.AssemblyAngularVelocity = Vector3.zero
 		task.wait()
 	end
-	return true
+	if activeFarmTween == tween then activeFarmTween = nil end
+	return autoFarmEnabled and farming
 end
 
 -- ============================================================
