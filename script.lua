@@ -2783,7 +2783,7 @@ local isFlinging = false
 local isResetting = false
 
 -- Fling Mode & Registered Vehicle Seat State
-local flingMode = "Spin Fling" -- Spin, Part, Rock Smash, Sand Coffin, Infinite Fling
+local flingMode = "Part Fling" -- New default: Part, Spin, Rock Smash, Sand Coffin, Infinite Fling
 local registeredSeat = nil
 local registeredCarRoot = nil
 local awaitingSeatPick = false
@@ -5168,7 +5168,7 @@ pcall(function()
 	flingTypeBtn.Size = UDim2.new(1, -20, 0, 28)
 	flingTypeBtn.Position = UDim2.new(0, 10, 0, 38)
 	flingTypeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
-	flingTypeBtn.Text = "Fling Type: Spin Fling  ▼"
+	flingTypeBtn.Text = "Fling Type: Part Fling  ▼"
 	flingTypeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	flingTypeBtn.Font = Enum.Font.GothamSemibold
 	flingTypeBtn.TextSize = 12
