@@ -323,27 +323,16 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 		return
 	end
 	if flingLoopActive then return end
+	if not autoFarmEnabled and not farming and not resetting then return end
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not hrp or not hum or hum.Health <= 0 then return end
-
-	-- Auto Farm kapaliyken karakteri yer altina sabitleme; normal hareketi geri ver.
-	if not autoFarmEnabled then
-		if hrp.Anchored then hrp.Anchored = false end
-		restoreCharacterCollisions()
-		hum.AutoRotate = true
-		hum.WalkSpeed = 16
-		hum.JumpPower = 50
-		hum.PlatformStand = false
-		return
-	end
-
 	if farming or resetting then
 		if hrp then hrp.Anchored = false end
 		if char then disableCharacterCollisions(char) end
 		return
 	end
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hrp or not hum or hum.Health <= 0 then return end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local ignoredCharacters = {char}
@@ -1531,6 +1520,20 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 		if farming then prepareFarmCharacter() end
 	else
 		farming = false
+		restoreCharacterCollisions()
+		local hrp = getHRP()
+		if hrp then
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			local hit = Workspace:Raycast(hrp.Position + Vector3.new(0, 12, 0), Vector3.new(0, -80, 0))
+			if hit then
+				hrp.CFrame = CFrame.new(hit.Position + Vector3.new(0, 3.2, 0))
+			elseif lastLobbyPosition and not roundActive then
+				hrp.CFrame = CFrame.new(lastLobbyPosition + Vector3.new(0, 3.2, 0))
+			end
+		end
+		unStabilizeCharacter()
 	end
 end)
 
