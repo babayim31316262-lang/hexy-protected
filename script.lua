@@ -153,6 +153,10 @@ local flingToken = 0
 local flingButtonRef = nil
 local flingStrokeRef = nil
 
+-- // Oyuncu takip sistemi
+local followTarget = nil
+local followDistance = 2.5
+
 -- Remember the lobby position, but ignore large teleports so that the map spawn
 -- cannot accidentally be mistaken for the lobby (or vice versa).
 task.spawn(function()
@@ -321,34 +325,72 @@ local function restoreCharacterCollisions()
 	end
 end
 
-local unStabilizeCharacter
 local undergroundConnection
 undergroundConnection = RunService.Heartbeat:Connect(function()
 	if getgenv()[sessionKey] ~= mySession then
 		undergroundConnection:Disconnect()
 		return
 	end
-	if flingLoopActive then return end
+	if flingLoopActive then followTarget = nil; return end
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not hrp or not hum or hum.Health <= 0 then return end
-	-- Underground positioning is only used while farming. When farm stops,
-	-- release the character instead of pinning it below the map.
-	if not farming and not resetting then
-		if hrp.Anchored then hrp.Anchored = false end
-		restoreCharacterCollisions()
-		unStabilizeCharacter()
-		return
+	if followTarget then
+		if followTarget.Parent ~= Players or not followTarget.Character or not followTarget.Character:FindFirstChild("HumanoidRootPart") then
+			followTarget = nil
+		elseif autoFarmEnabled or farming or resetting then
+			followTarget = nil
+		else
+			local targetRoot = followTarget.Character:FindFirstChild("HumanoidRootPart")
+			if hrp and hum and hum.Health > 0 and targetRoot then
+				hrp.Anchored = false
+				hum.PlatformStand = false
+				hum.Sit = false
+				hum.AutoRotate = true
+				hum.WalkSpeed = 16
+				hum.JumpPower = 50
+				restoreCharacterCollisions()
+				-- Roblox karakterinin arkasında, aynı yöne bakacak şekilde yakın takip.
+				hrp.CFrame = targetRoot.CFrame * CFrame.new(0, 0, followDistance)
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+			return
+		end
 	end
 	if farming or resetting then
-		hrp.Anchored = false
-		disableCharacterCollisions(char)
+		if hrp then hrp.Anchored = false end
+		if char then disableCharacterCollisions(char) end
 		return
 	end
+	if not char or not hrp or not hum or hum.Health <= 0 then return end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignoredCharacters = {char}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and player.Character then
+			table.insert(ignoredCharacters, player.Character)
+		end
+	end
+	params.FilterDescendantsInstances = ignoredCharacters
+	params.IgnoreWater = true
+	local hit = Workspace:Raycast(hrp.Position + Vector3.new(0, 5, 0), Vector3.new(0, -80, 0), params)
+	if not hit then return end
+	disableCharacterCollisions(char)
+	hum.AutoRotate = false
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	hum.PlatformStand = true
+	hum.Sit = false
+	local target = Vector3.new(hrp.Position.X, hit.Position.Y - 3.5, hrp.Position.Z)
+	local flatCFrame = CFrame.new(target) * CFrame.Angles(math.rad(90), 0, 0)
+	hrp.CFrame = flatCFrame
+	hrp.Anchored = true
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
 end)
 
-unStabilizeCharacter = function()
+local function unStabilizeCharacter()
 	local hum = getHumanoid()
 	if not hum then return end
 	hum.AutoRotate = true
@@ -710,8 +752,9 @@ end
 local MainTabBtn = createTabBtn("Farm", L("mainTab"), 10)
 local MiscTabBtn = createTabBtn("Misc", L("miscTab"), 52)
 local PlayersTabBtn = createTabBtn("Players", currentLang == "TR" and "Oyuncular" or "Players", 94)
+local AnimationsTabBtn = createTabBtn("Animations", currentLang == "TR" and "Animasyonlar" or "Animations", 136)
 
-tabButtons = {MainTabBtn, MiscTabBtn, PlayersTabBtn}
+tabButtons = {MainTabBtn, MiscTabBtn, PlayersTabBtn, AnimationsTabBtn}
 
 do
 	if BACKGROUND_ID ~= "" then
@@ -833,12 +876,22 @@ PlayersContent.ScrollBarThickness = 3
 PlayersContent.CanvasSize = UDim2.new(0, 0, 0, 0)
 PlayersContent.Visible = false
 
-local contentsList = {MainContent, MiscContent, PlayersContent}
+local AnimationsContent = Instance.new("ScrollingFrame", ContentFrame)
+AnimationsContent.Name = "AnimationsContent"
+AnimationsContent.Size = UDim2.new(1, -10, 1, -5)
+AnimationsContent.Position = UDim2.new(0, 5, 0, 5)
+AnimationsContent.BackgroundTransparency = 1
+AnimationsContent.BorderSizePixel = 0
+AnimationsContent.ScrollBarThickness = 3
+AnimationsContent.CanvasSize = UDim2.new(0, 0, 0, 0)
+AnimationsContent.Visible = false
+
+local contentsList = {MainContent, MiscContent, PlayersContent, AnimationsContent}
 for _, scroll in ipairs(contentsList) do
 	local list = Instance.new("UIListLayout", scroll)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	list.Padding = UDim.new(0, 8)
-	list.HorizontalAlignment = (scroll == PlayersContent) and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	
 	list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 		scroll.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
@@ -846,7 +899,7 @@ for _, scroll in ipairs(contentsList) do
 end
 
 local function switchTab(tabName)
-	local contents = {Farm = MainContent, Misc = MiscContent, Players = PlayersContent}
+	local contents = {Farm = MainContent, Misc = MiscContent, Players = PlayersContent, Animations = AnimationsContent}
 	for _, btn in ipairs(tabButtons) do
 		if btn.Name == tabName .. "Tab" then
 			btn.BackgroundColor3 = Color3.fromRGB(120, 12, 70)
@@ -864,6 +917,7 @@ end
 MainTabBtn.MouseButton1Click:Connect(function() switchTab("Farm") end)
 MiscTabBtn.MouseButton1Click:Connect(function() switchTab("Misc") end)
 PlayersTabBtn.MouseButton1Click:Connect(function() switchTab("Players") end)
+AnimationsTabBtn.MouseButton1Click:Connect(function() switchTab("Animations") end)
 
 local PlayersHeader = Instance.new("TextLabel", PlayersContent)
 PlayersHeader.Name = "PlayersHeader"
@@ -886,14 +940,6 @@ PlayersCount.Font = Enum.Font.Gotham
 PlayersCount.TextXAlignment = Enum.TextXAlignment.Left
 
 local playerRows = {}
-local function refreshPlayerRowOrder()
-    local ordered = {}
-    for player, entry in pairs(playerRows) do
-        if entry.frame and entry.frame.Parent then table.insert(ordered, {player = player, frame = entry.frame}) end
-    end
-    table.sort(ordered, function(a, b) return string.lower(a.player.Name) < string.lower(b.player.Name) end)
-    for index, item in ipairs(ordered) do item.frame.LayoutOrder = 10 + index end
-end
 
 local selectedPlayers = {}
 local selectedLookup = {}
@@ -919,6 +965,72 @@ local function updateSelectedSummary()
     selectedSummary.Text = prefix .. tostring(#selectedPlayers) .. "/4" .. (#names > 0 and "  |  " .. table.concat(names, ", ") or "")
 end
 
+local followStatus = Instance.new("TextLabel", PlayersContent)
+followStatus.Name = "FollowStatus"
+followStatus.Size = UDim2.new(1, -8, 0, 20)
+followStatus.BackgroundTransparency = 1
+followStatus.Text = currentLang == "TR" and "Takip: Kapalı" or "Follow: Off"
+followStatus.TextColor3 = theme.textDim
+followStatus.TextSize = 11
+followStatus.Font = Enum.Font.Gotham
+followStatus.TextXAlignment = Enum.TextXAlignment.Left
+followStatus.LayoutOrder = 2
+
+local followButton = Instance.new("TextButton", PlayersContent)
+followButton.Name = "FollowSelectedPlayer"
+followButton.Size = UDim2.new(1, -8, 0, 32)
+followButton.BackgroundColor3 = theme.accent
+followButton.BorderSizePixel = 0
+followButton.Text = currentLang == "TR" and "SEÇİLEN OYUNCUYU TAKİP ET" or "FOLLOW SELECTED PLAYER"
+followButton.TextColor3 = Color3.new(1, 1, 1)
+followButton.TextSize = 11
+followButton.Font = Enum.Font.GothamBold
+followButton.LayoutOrder = 3
+Instance.new("UICorner", followButton).CornerRadius = UDim.new(0, 7)
+
+local stopFollowButton = Instance.new("TextButton", PlayersContent)
+stopFollowButton.Name = "StopPlayerFollow"
+stopFollowButton.Size = UDim2.new(1, -8, 0, 30)
+stopFollowButton.BackgroundColor3 = theme.bgLighter
+stopFollowButton.BorderSizePixel = 0
+stopFollowButton.Text = currentLang == "TR" and "TAKİBİ DURDUR" or "STOP FOLLOWING"
+stopFollowButton.TextColor3 = theme.text
+stopFollowButton.TextSize = 10
+stopFollowButton.Font = Enum.Font.GothamBold
+stopFollowButton.LayoutOrder = 4
+Instance.new("UICorner", stopFollowButton).CornerRadius = UDim.new(0, 7)
+
+followButton.MouseButton1Click:Connect(function()
+    if autoFarmEnabled or farming or resetting or flingLoopActive then
+        followStatus.Text = currentLang == "TR" and "Önce Farm/Fling'i durdur" or "Stop Farm/Fling first"
+        return
+    end
+    local chosen = selectedPlayers[1]
+    if not chosen or chosen.Parent ~= Players then
+        followStatus.Text = currentLang == "TR" and "Önce oyuncu seç" or "Select a player first"
+        return
+    end
+    if chosen == LocalPlayer then
+        followStatus.Text = currentLang == "TR" and "Kendini takip edemezsin" or "You cannot follow yourself"
+        return
+    end
+    followTarget = chosen
+    followStatus.Text = (currentLang == "TR" and "Takip ediliyor: " or "Following: ") .. chosen.Name
+end)
+
+stopFollowButton.MouseButton1Click:Connect(function()
+    followTarget = nil
+    followStatus.Text = currentLang == "TR" and "Takip: Kapalı" or "Follow: Off"
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        humanoid.PlatformStand = false
+        humanoid.AutoRotate = true
+        humanoid.WalkSpeed = 16
+        humanoid.JumpPower = 50
+    end
+end)
+
 local function setPlayerSelected(player, shouldSelect, button)
     if shouldSelect and not selectedLookup[player] then
         if #selectedPlayers >= 4 then
@@ -938,6 +1050,12 @@ local function setPlayerSelected(player, shouldSelect, button)
         selectedLookup[player] = nil
         for i, selected in ipairs(selectedPlayers) do
             if selected == player then table.remove(selectedPlayers, i) break end
+        end
+        if followTarget == player then
+            followTarget = nil
+            if followStatus and followStatus.Parent then
+                followStatus.Text = currentLang == "TR" and "Takip: Kapalı" or "Follow: Off"
+            end
         end
     end
     if button and button.Parent then
@@ -977,7 +1095,6 @@ local function removePlayerRow(player)
 		end
 		if row.frame then row.frame:Destroy() end
 		playerRows[player] = nil
-        refreshPlayerRowOrder()
 	end
 end
 
@@ -985,11 +1102,11 @@ local function addPlayerRow(player)
 	if playerRows[player] then return end
 	local frame = Instance.new("Frame", PlayersContent)
 	frame.Name = "Player_" .. tostring(player.UserId)
-	frame.Size = UDim2.new(1, -12, 0, 58)
+	frame.Size = UDim2.new(1, -8, 0, 58)
 	frame.BackgroundColor3 = theme.bgLighter
 	frame.BackgroundTransparency = 0.08
 	frame.BorderSizePixel = 0
-	frame.LayoutOrder = 10
+	frame.LayoutOrder = player.UserId
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 	local stroke = Instance.new("UIStroke", frame)
 	stroke.Color = theme.border
@@ -1045,7 +1162,6 @@ local function addPlayerRow(player)
 
 	local entry = {frame = frame, role = roleLabel, selectButton = selectButton, connections = {}}
 	playerRows[player] = entry
-    refreshPlayerRowOrder()
 	local function refreshRole()
 		if not frame.Parent then return end
 		local role, color = getMM2Role(player)
@@ -1484,17 +1600,6 @@ createToggle(MainContent, "AutoFarm", L("autoFarm"), function(state)
 		if farming then prepareFarmCharacter() end
 	else
 		farming = false
-        local root = getHRP()
-        if root then
-            root.Anchored = false
-            if start_position and roundActive then
-                root.CFrame = start_position + Vector3.new(0, 3, 0)
-            end
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end
-        restoreCharacterCollisions()
-        unStabilizeCharacter()
 	end
 end)
 
@@ -1517,12 +1622,6 @@ createToggle(MainContent, "AntiAFK", L("antiAfk"), function(state)
 		end)
 	end
 	saveSettings()
-end)
-
-createToggle(MainContent, "AntiFling", "Anti fling", function(state)
-    antiFlingEnabled = state
-    if state then startAutoAntiFling() else stopAutoAntiFling() end
-    saveSettings()
 end)
 
 local speedInputFrame, speedBox = createInput(MainContent, L("speed"), tostring(farmSpeed), function(val)
@@ -1552,6 +1651,27 @@ createToggle(MiscContent, "AutoSave", L("autoSave"), function(state)
 	saveSettings(true)
 end)
 
+createToggle(MiscContent, "AntiFling", currentLang == "TR" and "Anti-Fling | Kendini Savurulmadan Koru" or "Anti-Fling | Protect Yourself", function(state)
+	antiFlingEnabled = state
+	if state then
+		startAutoAntiFling()
+	else
+		stopAutoAntiFling()
+	end
+	saveSettings()
+end)
+
+local AntiFlingInfo = Instance.new("TextLabel", MiscContent)
+AntiFlingInfo.Size = UDim2.new(1, -12, 0, 34)
+AntiFlingInfo.BackgroundTransparency = 1
+AntiFlingInfo.Font = Enum.Font.Gotham
+AntiFlingInfo.TextSize = 10
+AntiFlingInfo.TextWrapped = true
+AntiFlingInfo.TextXAlignment = Enum.TextXAlignment.Left
+AntiFlingInfo.TextYAlignment = Enum.TextYAlignment.Center
+AntiFlingInfo.TextColor3 = theme.textDim
+AntiFlingInfo.Text = currentLang == "TR" and "Aşırı hız ve dönme algılandığında kendi karakterinin fiziksel savrulmasını azaltır. Fling sırasında da açık kalır." or "Reduces extreme velocity and spin on your own character. Remains active while the Fling control is running."
+
 local AutoSaveInfo = Instance.new("TextLabel", MiscContent)
 AutoSaveInfo.Size = UDim2.new(1, -12, 0, 30)
 AutoSaveInfo.BackgroundTransparency = 1
@@ -1580,6 +1700,353 @@ WebhookTimerLabel.Text = L("webhookTimer") .. "00:00"
 WebhookTimerLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
 WebhookTimerLabel.TextSize = 11
 WebhookTimerLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+-- ============================================================
+-- TROLL ANİMASYONLARI
+-- Yalnızca isim filtresine uyan animasyon paketleri yüklenir.
+-- Farm / Fling akışına müdahale etmemek için bu sistem ayrı tutulur.
+-- ============================================================
+local trollAnimationCatalog = {}
+local trollAnimationRows = {}
+local activeTrollAnimationName = nil
+local originalAnimateIds = {}
+local trollAnimationBusy = false
+
+local TROLL_ANIMATION_URLS = {
+	"https://raw.githubusercontent.com/7yd7/sniper-Emote/refs/heads/test/AnimationSniper.json",
+	"https://raw.githubusercontent.com/7yd7/sniper-Emote/refs/heads/test/AnimationSniperoffsale.json"
+}
+
+local TROLL_ANIMATION_KEYWORDS = {
+	"troll", "goofy", "zombie", "oldschool", "old school", "levitation",
+	"silly", "flop", "ragdoll", "laugh", "monster", "ghost", "alien",
+	"skeleton", "creepy", "horror", "weird", "funny", "clown", "meme",
+	"dizzy", "crazy", "bizarre"
+}
+
+local AnimationsHeader = Instance.new("TextLabel", AnimationsContent)
+AnimationsHeader.Name = "AnimationsHeader"
+AnimationsHeader.Size = UDim2.new(1, -8, 0, 25)
+AnimationsHeader.BackgroundTransparency = 1
+AnimationsHeader.Text = currentLang == "TR" and "FULL TROLL ANİMASYONLARI" or "FULL TROLL ANIMATIONS"
+AnimationsHeader.TextColor3 = theme.accent
+AnimationsHeader.TextSize = 13
+AnimationsHeader.Font = Enum.Font.GothamBold
+AnimationsHeader.TextXAlignment = Enum.TextXAlignment.Left
+
+local AnimationsInfo = Instance.new("TextLabel", AnimationsContent)
+AnimationsInfo.Name = "AnimationsInfo"
+AnimationsInfo.Size = UDim2.new(1, -8, 0, 34)
+AnimationsInfo.BackgroundTransparency = 1
+AnimationsInfo.Text = currentLang == "TR"
+	and "Liste GitHub animasyon kataloğundan taranır. Normal danslar filtre dışında bırakılır."
+	or "Scans the GitHub animation catalog. Regular dances are filtered out."
+AnimationsInfo.TextColor3 = theme.textDim
+AnimationsInfo.TextSize = 10
+AnimationsInfo.TextWrapped = true
+AnimationsInfo.Font = Enum.Font.Gotham
+AnimationsInfo.TextXAlignment = Enum.TextXAlignment.Left
+
+local AnimationsStatus = Instance.new("TextLabel", AnimationsContent)
+AnimationsStatus.Name = "AnimationsStatus"
+AnimationsStatus.Size = UDim2.new(1, -8, 0, 20)
+AnimationsStatus.BackgroundTransparency = 1
+AnimationsStatus.Text = currentLang == "TR" and "Henüz yüklenmedi." or "Not loaded yet."
+AnimationsStatus.TextColor3 = theme.textDim
+AnimationsStatus.TextSize = 10
+AnimationsStatus.Font = Enum.Font.Gotham
+AnimationsStatus.TextXAlignment = Enum.TextXAlignment.Left
+
+local function makeAnimationActionButton(parent, buttonText, callback, order)
+	local button = Instance.new("TextButton", parent)
+	button.Size = UDim2.new(1, -8, 0, 32)
+	button.BackgroundColor3 = theme.bgLighter
+	button.BackgroundTransparency = 0.1
+	button.BorderSizePixel = 0
+	button.Text = buttonText
+	button.TextColor3 = theme.text
+	button.TextSize = 11
+	button.Font = Enum.Font.GothamBold
+	button.LayoutOrder = order or 0
+	button.AutoButtonColor = true
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 7)
+	local stroke = Instance.new("UIStroke", button)
+	stroke.Color = theme.border
+	stroke.Transparency = 0.35
+	table.insert(themeElements, {obj = button, prop = "BackgroundColor3", key = "bgLighter"})
+	table.insert(themeElements, {obj = stroke, prop = "Color", key = "border"})
+	button.Activated:Connect(callback)
+	return button
+end
+
+local function clearTrollAnimationRows()
+	for _, row in ipairs(trollAnimationRows) do
+		if row and row.Parent then row:Destroy() end
+	end
+	table.clear(trollAnimationRows)
+end
+
+local function isTrollAnimationName(name)
+	local lowerName = string.lower(tostring(name or ""))
+	for _, keyword in ipairs(TROLL_ANIMATION_KEYWORDS) do
+		if lowerName:find(keyword, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function refreshCharacterAnimationController()
+	if autoFarmEnabled or farming or resetting or flingLoopActive then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		pcall(function()
+			for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+				track:Stop(0.12)
+			end
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end)
+	end
+end
+
+local function restoreTrollAnimationSet()
+	local char = LocalPlayer.Character
+	local animate = char and char:FindFirstChild("Animate")
+	if animate then
+		for animationObject, originalId in pairs(originalAnimateIds) do
+			if animationObject and animationObject.Parent then
+				pcall(function() animationObject.AnimationId = originalId end)
+			end
+		end
+	end
+	table.clear(originalAnimateIds)
+	activeTrollAnimationName = nil
+	refreshCharacterAnimationController()
+end
+
+local function collectBundleAnimations(bundleItems)
+	local mappings = {}
+	if type(bundleItems) ~= "table" then return mappings end
+
+	for _, assetIds in pairs(bundleItems) do
+		if type(assetIds) == "table" then
+			for _, assetId in pairs(assetIds) do
+				local ok, objects = pcall(function()
+					return game:GetObjects("rbxassetid://" .. tostring(assetId))
+				end)
+				if ok and type(objects) == "table" then
+					local function scan(node, path)
+						for _, child in ipairs(node:GetChildren()) do
+							if child:IsA("Animation") then
+								local parts = string.split(path .. "." .. child.Name, ".")
+								if #parts >= 2 then
+									table.insert(mappings, {
+										category = parts[#parts - 1],
+										name = parts[#parts],
+										animationId = child.AnimationId
+									})
+								end
+							elseif #child:GetChildren() > 0 then
+								scan(child, path .. "." .. child.Name)
+							end
+						end
+					end
+					for _, object in ipairs(objects) do
+						scan(object, object.Name)
+						task.delay(0.1, function()
+							if object and object.Parent then pcall(function() object:Destroy() end) end
+						end)
+					end
+				end
+			end
+		end
+	end
+	return mappings
+end
+
+local function applyTrollAnimationPack(item)
+	if trollAnimationBusy then return end
+	if autoFarmEnabled or farming or resetting or flingLoopActive then
+		AnimationsStatus.Text = currentLang == "TR"
+			and "Önce AutoFarm ve Fling'i kapat."
+			or "Turn off AutoFarm and Fling first."
+		return
+	end
+	if not item or type(item.bundledItems) ~= "table" then
+		AnimationsStatus.Text = currentLang == "TR" and "Bu pakette animasyon verisi yok." or "This pack has no animation data."
+		return
+	end
+
+	if activeTrollAnimationName then
+		restoreTrollAnimationSet()
+	end
+	trollAnimationBusy = true
+	AnimationsStatus.Text = (currentLang == "TR" and "Uygulanıyor: " or "Applying: ") .. tostring(item.name)
+	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	local animate = char:WaitForChild("Animate", 5)
+	if not animate then
+		AnimationsStatus.Text = currentLang == "TR" and "Animate klasörü bulunamadı." or "Animate folder not found."
+		trollAnimationBusy = false
+		return
+	end
+
+	local mappings = collectBundleAnimations(item.bundledItems)
+	if #mappings == 0 then
+		AnimationsStatus.Text = currentLang == "TR" and "Paket animasyonları okunamadı." or "Could not read this pack's animations."
+		trollAnimationBusy = false
+		return
+	end
+
+	if next(originalAnimateIds) == nil then
+		for _, descendant in ipairs(animate:GetDescendants()) do
+			if descendant:IsA("Animation") then
+				originalAnimateIds[descendant] = descendant.AnimationId
+			end
+		end
+	end
+
+	local mappingByCategory = {}
+	for _, mapping in ipairs(mappings) do
+		local category = string.lower(mapping.category)
+		mappingByCategory[category] = mappingByCategory[category] or {}
+		mappingByCategory[category][string.lower(mapping.name)] = mapping.animationId
+	end
+
+	local changed = 0
+	for category, byName in pairs(mappingByCategory) do
+		local categoryFolder = animate:FindFirstChild(category)
+		if not categoryFolder then
+			for _, child in ipairs(animate:GetChildren()) do
+				if string.lower(child.Name) == category then
+					categoryFolder = child
+					break
+				end
+			end
+		end
+		if categoryFolder then
+			for _, animationObject in ipairs(categoryFolder:GetChildren()) do
+				if animationObject:IsA("Animation") then
+					local replacement = byName[string.lower(animationObject.Name)]
+					if replacement then
+						animationObject.AnimationId = replacement
+						changed += 1
+					end
+				end
+			end
+		end
+	end
+
+	if changed > 0 then
+		activeTrollAnimationName = item.name
+		refreshCharacterAnimationController()
+		AnimationsStatus.Text = (currentLang == "TR" and "Aktif: " or "Active: ") .. item.name .. " (" .. changed .. ")"
+	else
+		AnimationsStatus.Text = currentLang == "TR"
+			and "Bu paket karakter animasyonlarıyla eşleşmedi."
+			or "This pack did not match the character animation rig."
+	end
+	trollAnimationBusy = false
+end
+
+local function renderTrollAnimationList()
+	clearTrollAnimationRows()
+	table.sort(trollAnimationCatalog, function(a, b)
+		return string.lower(a.name) < string.lower(b.name)
+	end)
+	for index, item in ipairs(trollAnimationCatalog) do
+		local row = makeAnimationActionButton(
+			AnimationsContent,
+			"▶  " .. tostring(item.name),
+			function() applyTrollAnimationPack(item) end,
+			100 + index
+		)
+		table.insert(trollAnimationRows, row)
+	end
+end
+
+local function loadTrollAnimationCatalog()
+	if AnimationsStatus:GetAttribute("Loading") then return end
+	AnimationsStatus:SetAttribute("Loading", true)
+	AnimationsStatus.Text = currentLang == "TR" and "Katalog indiriliyor..." or "Downloading catalog..."
+	task.spawn(function()
+		local found = {}
+		local seen = {}
+		local loadedSources = 0
+		for _, url in ipairs(TROLL_ANIMATION_URLS) do
+			local ok, decoded = pcall(function()
+				local raw = game:HttpGet(url)
+				local data = HttpService:JSONDecode(raw)
+				return data and data.data or {}
+			end)
+			if ok and type(decoded) == "table" then
+				loadedSources += 1
+				for _, item in pairs(decoded) do
+					local id = tonumber(item.id)
+					local name = tostring(item.name or "")
+					if id and id > 0 and not seen[id] and isTrollAnimationName(name) and type(item.bundledItems) == "table" then
+						seen[id] = true
+						table.insert(found, {
+							id = id,
+							name = name,
+							bundledItems = item.bundledItems
+						})
+					end
+				end
+			end
+			task.wait(0.1)
+		end
+		trollAnimationCatalog = found
+		renderTrollAnimationList()
+		AnimationsStatus:SetAttribute("Loading", false)
+		if loadedSources == 0 then
+			AnimationsStatus.Text = currentLang == "TR"
+				and "Katalog indirilemedi. Executor HTTP desteğini kontrol et."
+				or "Could not download catalog. Check executor HTTP support."
+		elseif #found == 0 then
+			AnimationsStatus.Text = currentLang == "TR"
+				and "Filtreye uyan troll paketi bulunamadı."
+				or "No troll packs matched the filter."
+		else
+			AnimationsStatus.Text = (currentLang == "TR" and "Bulunan troll paketi: " or "Troll packs found: ") .. #found
+		end
+	end)
+end
+
+makeAnimationActionButton(
+	AnimationsContent,
+	currentLang == "TR" and "TROLL ANİMASYONLARINI YÜKLE" or "LOAD TROLL ANIMATIONS",
+	loadTrollAnimationCatalog,
+	1
+)
+makeAnimationActionButton(
+	AnimationsContent,
+	currentLang == "TR" and "ANİMASYONU DURDUR / ESKİ HALİNE DÖN" or "STOP / RESTORE DEFAULT ANIMATIONS",
+	function()
+		restoreTrollAnimationSet()
+		AnimationsStatus.Text = currentLang == "TR" and "Varsayılan animasyonlara dönüldü." or "Default animations restored."
+	end,
+	2
+)
+
+-- Farm, Fling veya respawn başladığında animasyon paketini geri al.
+task.spawn(function()
+	while ScreenGui.Parent do
+		if activeTrollAnimationName and (autoFarmEnabled or farming or resetting or flingLoopActive) then
+			restoreTrollAnimationSet()
+			AnimationsStatus.Text = currentLang == "TR"
+				and "Farm/Fling için animasyon geri alındı."
+				or "Animation pack restored for Farm/Fling."
+		end
+		task.wait(0.25)
+	end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+	if activeTrollAnimationName then
+		restoreTrollAnimationSet()
+	end
+end)
 
 -- ============================================================
 -- ALT PROFİL ÇUBUĞU
@@ -1746,7 +2213,7 @@ do
 	for _, child in ipairs(MainContent:GetChildren()) do
 		if child:IsA("Frame") then table.insert(rows, child) end
 	end
-	local order = {2, 3, 7, 8, 9}
+	local order = {2, 3, 7, 8, 4}
 	for i, row in ipairs(rows) do
 		row.LayoutOrder = order[i] or 9
 		row.BackgroundColor3 = theme.bg
@@ -2268,7 +2735,7 @@ local function tweenTo(hrp, targetPos)
 	tween:Play()
 	
 	while tween.PlaybackState == Enum.PlaybackState.Playing do
-		if getgenv()[sessionKey] ~= mySession or not autoFarmEnabled or not farming or not roundActive or not hrp or not hrp.Parent or bag_full or flingLoopActive then
+		if getgenv()[sessionKey] ~= mySession or not roundActive or not hrp or not hrp.Parent or bag_full or flingLoopActive then
 			tween:Cancel()
 			return false
 		end
