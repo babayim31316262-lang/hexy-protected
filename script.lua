@@ -325,13 +325,25 @@ undergroundConnection = RunService.Heartbeat:Connect(function()
 	if flingLoopActive then return end
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hrp or not hum or hum.Health <= 0 then return end
+
+	-- Auto Farm kapaliyken karakteri yer altina sabitleme; normal hareketi geri ver.
+	if not autoFarmEnabled then
+		if hrp.Anchored then hrp.Anchored = false end
+		restoreCharacterCollisions()
+		hum.AutoRotate = true
+		hum.WalkSpeed = 16
+		hum.JumpPower = 50
+		hum.PlatformStand = false
+		return
+	end
+
 	if farming or resetting then
 		if hrp then hrp.Anchored = false end
 		if char then disableCharacterCollisions(char) end
 		return
 	end
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not hrp or not hum or hum.Health <= 0 then return end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local ignoredCharacters = {char}
